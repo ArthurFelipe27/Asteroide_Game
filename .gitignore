@@ -1,0 +1,46 @@
+Python Bytecode e Cache
+
+pycache/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+Ambientes Virtuais
+
+.venv/
+venv/
+ENV/
+env/
+
+Banco de Dados Local do Jogo
+
+*.db
+*.sqlite
+*.sqlite3
+
+Arquivos de IDEs e Editores
+
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

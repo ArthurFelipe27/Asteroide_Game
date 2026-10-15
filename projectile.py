@@ -1,0 +1,56 @@
+"""
+Módulo da entidade Projectile (Projéteis disparados pela nave).
+"""
+
+import pygame
+from settings import (
+    SCREEN_WIDTH,
+    SCREEN_HEIGHT,
+    PROJECTILE_SPEED,
+    PROJECTILE_RADIUS,
+    PROJECTILE_LIFETIME,
+    COLOR_YELLOW,
+    COLOR_WHITE
+)
+
+
+class Projectile(pygame.sprite.Sprite):
+    """Representa um disparo energético em movimento retilíneo."""
+
+    def __init__(self, position: pygame.Vector2, direction: pygame.Vector2) -> None:
+        super().__init__()
+        self.pos = pygame.Vector2(position)
+        self.radius = PROJECTILE_RADIUS
+        self.lifetime = PROJECTILE_LIFETIME
+        self.age = 0.0
+
+        if direction.length_squared() > 0:
+            self.velocity = direction.normalize() * PROJECTILE_SPEED
+        else:
+            self.velocity = pygame.Vector2(0, -PROJECTILE_SPEED)
+
+        diameter = self.radius * 4
+        self.image = pygame.Surface((diameter, diameter), pygame.SRCALPHA)
+        center = (diameter // 2, diameter // 2)
+        pygame.draw.circle(self.image, COLOR_YELLOW, center, self.radius + 1)
+        pygame.draw.circle(self.image, COLOR_WHITE, center, self.radius - 1)
+        self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
+
+    def update(self, dt: float) -> None:
+        """Atualiza posição pelo tempo transcorrido e remove se expirar ou sair da tela."""
+        self.age += dt
+        if self.age >= self.lifetime:
+            self.kill()
+            return
+
+        self.pos += self.velocity * dt
+        self.rect.center = (round(self.pos.x), round(self.pos.y))
+
+        margin = 20
+        if (
+            self.pos.x < -margin
+            or self.pos.x > SCREEN_WIDTH + margin
+            or self.pos.y < -margin
+            or self.pos.y > SCREEN_HEIGHT + margin
+        ):
+            self.kill()

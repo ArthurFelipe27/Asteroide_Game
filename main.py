@@ -1,7 +1,8 @@
 """
 Módulo principal de execução do jogo Asteroids 2D.
 Integra Vida Extra (Consumível), Poder Sônico [Tecla Q], OVNIs Hostis,
-Asteroid Boss, 3 Slots de Save, Economia de Moedas, Loja e SQLite.
+Asteroid Boss, 3 Slots de Save, Economia de Moedas, Loja, SQLite,
+Colisões Contínuas (CCD) e Coleta Segura de Power-ups.
 """
 
 import array
@@ -53,6 +54,45 @@ from boss_debris import BossDebris
 from boss_intro import BossIntroSequence
 from victory import VictorySequence
 from ui import UIManager
+
+# =========================================================================
+# FUNÇÕES GLOBAIS DE COLISÃO (CCD & TOROIDAL WRAP)
+# =========================================================================
+
+DEBUG_COLLISIONS = False  # Alterne para True para investigar colisões no console
+
+
+def _toroidal_distance_sq(pos1: pygame.Vector2, pos2: pygame.Vector2) -> float:
+    """Calcula o quadrado da menor distância euclidiana no espaço toroidal da tela."""
+    dx = abs(pos1.x - pos2.x)
+    dy = abs(pos1.y - pos2.y)
+    if dx > SCREEN_WIDTH / 2.0:
+        dx = SCREEN_WIDTH - dx
+    if dy > SCREEN_HEIGHT / 2.0:
+        dy = SCREEN_HEIGHT - dy
+    return dx * dx + dy * dy
+
+
+def _check_segment_circle_collision(
+    p1: pygame.Vector2, p2: pygame.Vector2, circle_center: pygame.Vector2, radius: float
+) -> bool:
+    """
+    Verifica colisão contínua (Continuous Collision Detection) entre o segmento
+    percorrido pelo projétil (p1 -> p2) e o círculo do asteroide, prevenindo tunneling.
+    """
+    d = p2 - p1
+    length_sq = d.length_squared()
+    if length_sq == 0:
+        return (p1 - circle_center).length_squared() <= (radius * radius)
+
+    t = max(0.0, min(1.0, (circle_center - p1).dot(d) / length_sq))
+    closest_point = p1 + t * d
+    return (closest_point - circle_center).length_squared() <= (radius * radius)
+
+
+# =========================================================================
+# CLASSES DE EFEITOS (PARTÍCULAS E ÁUDIO)
+# =========================================================================
 
 
 class Particle:
@@ -156,6 +196,11 @@ class SoundEffects:
             self.extra_life.play()
 
 
+# =========================================================================
+# CLASSE PRINCIPAL DO JOGO
+# =========================================================================
+
+
 class AsteroidsGame:
     """Controlador principal do jogo Asteroids 2D."""
 
@@ -237,10 +282,6 @@ class AsteroidsGame:
         self.state = "CREATE_SAVE"
 
     def start_new_game(self) -> None:
-        """
-        Inicia uma nova partida carregando melhorias permanentes (Escudo, Armas,
-        Poder Sônico) e o inventário de Vida Extra do save ativo.
-        """
         if not self.save_manager.has_active_save():
             empty_slot = self.save_manager.get_first_empty_slot_number()
             if empty_slot is not None:
@@ -312,16 +353,11 @@ class AsteroidsGame:
             self.top_scores_cache = self.db.get_top_scores(10, save_id=None)
 
     def _destroy_asteroid_entity(self, ast: Asteroid) -> bool:
-        """
-        Função centralizada de destruição de asteroides comuns.
-        Utilizada tanto pelos projéteis normais quanto pelo Poder Sônico.
-        Garante que o mesmo asteroide nunca conceda pontos/moedas ou se divida duas vezes.
-        """
-        ast_id = id(ast)
-        if ast_id in self._destroyed_asteroid_ids or getattr(ast, "dissolving", False):
+        """Destruição atômica e segura contra colisão duplicada."""
+        if getattr(ast, "is_destroyed", False) or getattr(ast, "dissolving", False):
             return False
 
-        self._destroyed_asteroid_ids.add(ast_id)
+        ast.is_destroyed = True
         ast.kill()
         self.scoring.register_asteroid_destruction(ast.category)
         self._spawn_explosion(ast.pos, 14, [COLOR_ORANGE, COLOR_YELLOW, COLOR_WHITE])
@@ -331,9 +367,6 @@ class AsteroidsGame:
         return True
 
     def _try_trigger_sonic_power(self) -> None:
-        """
-        Processa o acionamento do Poder Sônico (Tecla Q) durante o combate ativo.
-        """
         if not self.player.alive_status or self.state not in ("PLAYING", "BOSS_FIGHT"):
             return
 
@@ -434,8 +467,7 @@ class AsteroidsGame:
                     self._open_create_save_screen(empty_slot)
                 else:
                     self.ui.notify(
-                        "Todos os 3 slots estão ocupados! Exclua um save primeiro.",
-                        COLOR_RED
+                        "Todos os 3 slots estão ocupados! Exclua um save primeiro.", COLOR_RED
                     )
                     self.state = "SAVE_SLOTS"
             elif self.menu_index == 4:
@@ -453,9 +485,7 @@ class AsteroidsGame:
     def _handle_save_slots_events(self, event: pygame.event.Event) -> None:
         if self.confirm_delete_slot is not None:
             if event.key == pygame.K_s:
-                ok, msg = self.save_manager.delete_slot(
-                    self.confirm_delete_slot, confirmed=True
-                )
+                ok, msg = self.save_manager.delete_slot(self.confirm_delete_slot, confirmed=True)
                 self.ui.notify(msg, COLOR_GREEN if ok else COLOR_RED)
                 self.confirm_delete_slot = None
             elif event.key in (pygame.K_n, pygame.K_ESCAPE):
@@ -578,7 +608,7 @@ class AsteroidsGame:
             self.state = "MENU"
 
     # =========================================================================
-    # TRANSIÇÕES E SIMULAÇÃO DA PARTIDA / CHEFE
+    # TRANSIÇÕES E SIMULAÇÃO
     # =========================================================================
 
     def _start_boss_encounter(self) -> None:
@@ -756,6 +786,10 @@ class AsteroidsGame:
                 self.ui.notify("Setor limpo! Retomando navegação espacial!", COLOR_CYAN, 2.5)
 
     def _check_collectibles_only(self) -> None:
+        """
+        Verifica a colisão da nave com moedas e power-ups coletáveis no espaço.
+        Garante remoção imediata e execução única por item coletado.
+        """
         if not self.player.alive_status:
             return
 
@@ -775,19 +809,58 @@ class AsteroidsGame:
                     self.ui.notify(f"+{added} moeda", COLOR_GOLD, 1.8)
 
         for p_item in list(self.powerups_group):
+            if getattr(p_item, "collected", False):
+                continue
             if self.player.pos.distance_to(p_item.pos) <= self.player.radius + p_item.radius:
-                self._apply_collected_powerup(p_item)
                 p_item.kill()
+                self._apply_collected_powerup(p_item)
                 break
 
+    def _apply_collected_powerup(self, item: PowerUp) -> bool:
+        """
+        Identifica o tipo do power-up coletado e aplica seu efeito no sistema
+        correspondente (Escudo ou Armamento) exatamente uma única vez.
+        """
+        if item is None or getattr(item, "collected", False):
+            return False
+
+        item.collected = True
+        item.kill()
+
+        self.sfx.play_powerup()
+        item_color = item.info.get("color", COLOR_CYAN) if hasattr(item, "info") else COLOR_CYAN
+        self._spawn_explosion(item.pos, 18, [item_color, COLOR_WHITE], 160.0)
+
+        p_type = getattr(item, "powerup_type", "")
+
+        if p_type == "shield_upgrade":
+            if self.player.shield.apply_upgrade():
+                msg = f"RECARGA DO ESCUDO REDUZIDA PARA {self.player.shield.total_cooldown:0.1f}s!"
+                self.ui.notify(msg, COLOR_CYAN)
+            else:
+                self.ui.notify("RECARGA DO ESCUDO JÁ ESTÁ NO MÍNIMO (4.0s)!", COLOR_WHITE)
+            return True
+
+        if p_type == "double_shot":
+            if self.player.weapon.upgrade_to(WeaponSystem.LEVEL_DOUBLE):
+                self.player._render_ship()
+                self.ui.notify("DISPARO DUPLO EQUIPADO!", COLOR_YELLOW)
+            else:
+                self.ui.notify("ARMA JÁ ESTÁ EM NÍVEL IGUAL OU SUPERIOR!", COLOR_WHITE)
+            return True
+
+        if p_type == "triple_shot":
+            if self.player.weapon.upgrade_to(WeaponSystem.LEVEL_TRIPLE):
+                self.player._render_ship()
+                self.ui.notify("DISPARO TRIPLO EQUIPADO!", COLOR_PURPLE)
+            else:
+                self.ui.notify("DISPARO TRIPLO MANTIDO!", COLOR_WHITE)
+            return True
+
+        return False
+
     def _handle_hostile_hit_on_player(self, reason_label: str) -> None:
-        """
-        Ordem estrita de proteção da nave ao sofrer um impacto:
-        0. Se estiver sob invulnerabilidade pós-Vida Extra (2s), ignora o impacto sem consumir nada.
-        1. Verifica se existe uma carga de escudo disponível e a consome.
-        2. Caso não haja escudo, verifica se existe uma Vida Extra e a consome (persistindo no SQLite).
-        3. Se não existir nenhuma proteção disponível, encerra a partida.
-        """
+        """Processa a ordem de proteção contra dano (Invulnerabilidade > Escudo > Vida Extra)."""
         if self.player.extra_life.is_invulnerable:
             return
 
@@ -822,16 +895,28 @@ class AsteroidsGame:
         self._trigger_game_over()
 
     def _check_collisions(self) -> None:
-        # 1. Projéteis do Jogador vs Asteroides Comuns
+        # 1. Projéteis do Jogador vs Asteroides Comuns (Com CCD)
         for proj in list(self.projectiles_group):
             if proj.has_hit:
                 continue
             for ast in list(self.asteroids_group):
-                if ast.dissolving:
+                if getattr(ast, "is_destroyed", False) or getattr(ast, "dissolving", False):
                     continue
-                if proj.pos.distance_to(ast.pos) <= proj.radius + ast.radius:
+
+                col_radius = proj.radius + ast.radius
+                hit = _check_segment_circle_collision(
+                    proj.prev_pos, proj.pos, ast.pos, col_radius
+                )
+
+                if not hit:
+                    dist_sq = _toroidal_distance_sq(proj.pos, ast.pos)
+                    hit = dist_sq <= (col_radius * col_radius)
+
+                if hit:
                     proj.has_hit = True
                     proj.kill()
+                    if DEBUG_COLLISIONS:
+                        print(f"[CCD] Projétil atingiu asteroide {ast.category}!")
                     if self._destroy_asteroid_entity(ast):
                         self.sfx.play_explosion()
                     break
@@ -898,7 +983,7 @@ class AsteroidsGame:
 
         # 7. Asteroides Comuns vs Nave
         for ast in list(self.asteroids_group):
-            if ast.dissolving:
+            if getattr(ast, "is_destroyed", False) or getattr(ast, "dissolving", False):
                 continue
             collision_dist = (self.player.radius + ast.radius) * 0.85
             if self.player.pos.distance_to(ast.pos) <= collision_dist:
@@ -929,29 +1014,6 @@ class AsteroidsGame:
                     self.player.radius + self.boss.radius + 28
                 )
                 self._handle_hostile_hit_on_player("COLISÃO COM O BOSS")
-
-    def _apply_collected_powerup(self, item: PowerUp) -> None:
-        self.sfx.play_powerup()
-        self._spawn_explosion(item.pos, 18, [item.info["color"], COLOR_WHITE], 160.0)
-
-        if item.powerup_type == "shield_upgrade":
-            if self.player.shield.apply_upgrade():
-                msg = f"RECARGA DO ESCUDO REDUZIDA PARA {self.player.shield.total_cooldown:0.1f}s!"
-                self.ui.notify(msg, COLOR_CYAN)
-            else:
-                self.ui.notify("RECARGA DO ESCUDO NO MÍNIMO (4.0s)!", COLOR_WHITE)
-
-        elif item.powerup_type == "double_shot":
-            if self.player.weapon.upgrade_to(WeaponSystem.LEVEL_DOUBLE):
-                self.ui.notify("DISPARO DUPLO EQUIPADO!", COLOR_YELLOW)
-            else:
-                self.ui.notify("ARMA JÁ ESTÁ EM NÍVEL IGUAL OU SUPERIOR!", COLOR_WHITE)
-
-        elif item.powerup_type == "triple_shot":
-            if self.player.weapon.upgrade_to(WeaponSystem.LEVEL_TRIPLE):
-                self.ui.notify("DISPARO TRIPLO EQUIPADO!", COLOR_PURPLE)
-            else:
-                self.ui.notify("DISPARO TRIPLO MANTIDO!", COLOR_WHITE)
 
     def _trigger_game_over(self) -> None:
         self.player.alive_status = False
@@ -990,10 +1052,6 @@ class AsteroidsGame:
             self.high_score = final_score
 
         self.state = "GAME_OVER"
-
-    # =========================================================================
-    # RENDERIZAÇÃO
-    # =========================================================================
 
     def render(self) -> None:
         scene_surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))

@@ -1,6 +1,6 @@
 """
 Módulo da entidade Asteroid e lógica de geração/fragmentação.
-Inclui animação de dissolução suave para a entrada do Asteroid Boss.
+Inclui animação de dissolução suave e flag 'is_destroyed' para colisões atômicas.
 """
 
 import math
@@ -36,8 +36,10 @@ class Asteroid(pygame.sprite.Sprite):
         self.radius: int = int(self.config["radius"])
         self.points_value: int = int(self.config["points"])
         self.color = self.config["color"]
+        self.is_destroyed: bool = False
 
         self.pos = pygame.Vector2(position) if position is not None else pygame.Vector2(0, 0)
+        self.prev_pos = pygame.Vector2(self.pos)
 
         if velocity is not None:
             self.velocity = pygame.Vector2(velocity)
@@ -50,7 +52,6 @@ class Asteroid(pygame.sprite.Sprite):
         self.rotation_speed = random.uniform(-95.0, 95.0)
         self.local_polygon = self._generate_irregular_polygon()
 
-        # Controle de dissolução suave durante a chegada do Boss
         self.dissolving = False
         self.dissolve_progress = 0.0
         self.dissolve_duration = 1.2
@@ -107,19 +108,24 @@ class Asteroid(pygame.sprite.Sprite):
                 self.kill()
                 return
 
+        self.prev_pos = pygame.Vector2(self.pos)
         self.pos += self.velocity * dt
         self.angle = (self.angle + self.rotation_speed * dt) % 360.0
 
         margin = self.radius + 12
         if self.pos.x < -margin:
             self.pos.x = SCREEN_WIDTH + margin
+            self.prev_pos.x = self.pos.x
         elif self.pos.x > SCREEN_WIDTH + margin:
             self.pos.x = -margin
+            self.prev_pos.x = self.pos.x
 
         if self.pos.y < -margin:
             self.pos.y = SCREEN_HEIGHT + margin
+            self.prev_pos.y = self.pos.y
         elif self.pos.y > SCREEN_HEIGHT + margin:
             self.pos.y = -margin
+            self.prev_pos.y = self.pos.y
 
         self._render_polygon()
         self.rect.center = (round(self.pos.x), round(self.pos.y))

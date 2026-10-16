@@ -1,6 +1,6 @@
 """
 Módulo de Power-ups coletáveis no cenário espacial.
-Gerencia tipos, renderização visual com pulsação e tempo de vida.
+Gerencia tipos, renderização visual com pulsação, controle de coleta única e tempo de vida.
 """
 
 import math
@@ -54,6 +54,7 @@ class PowerUp(pygame.sprite.Sprite):
         self.lifetime = POWERUP_LIFETIME
         self.age = 0.0
         self.angle = 0.0
+        self.collected: bool = False
 
         size = self.radius * 3
         self.image = pygame.Surface((size, size), pygame.SRCALPHA)
@@ -66,16 +67,19 @@ class PowerUp(pygame.sprite.Sprite):
         center = (self.image.get_width() // 2, self.image.get_height() // 2)
         color = self.info["color"]
 
-        # Animação de pulsação e fade-out nos últimos 3 segundos
         alpha_mult = 1.0
         if self.lifetime - self.age < 3.0:
             alpha_mult = max(0.2, (math.sin(self.age * 12.0) + 1.0) / 2.0)
 
-        # Caixa/losango giratório
         pts = []
         for i in range(4):
             th = math.radians(self.angle + i * 90)
-            pts.append((center[0] + math.cos(th) * self.radius, center[1] + math.sin(th) * self.radius))
+            pts.append(
+                (
+                    center[0] + math.cos(th) * self.radius,
+                    center[1] + math.sin(th) * self.radius
+                )
+            )
 
         c_fill = (color[0], color[1], color[2], int(50 * alpha_mult))
         c_stroke = (color[0], color[1], color[2], int(255 * alpha_mult))
@@ -86,6 +90,10 @@ class PowerUp(pygame.sprite.Sprite):
 
     def update(self, dt: float) -> None:
         """Atualiza a rotação, envelhece o item e remove-o ao expirar."""
+        if self.collected:
+            self.kill()
+            return
+
         self.age += dt
         if self.age >= self.lifetime:
             self.kill()
@@ -125,11 +133,9 @@ class PowerUpSpawner:
         if current_active_count >= 3 or random.random() > self.chance:
             return None
 
-        # Sorteio ponderado do tipo de item
         chosen_type = random.choices(POWERUP_TYPES, weights=POWERUP_WEIGHTS, k=1)[0]
 
-        # Sorteia posição longe das bordas e segura da nave do jogador
-        spawn_pos = pygame.Vector2(0, 0)
+        spawn_pos = pygame.Vector2(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2)
         for _ in range(10):
             rx = random.uniform(80, SCREEN_WIDTH - 80)
             ry = random.uniform(80, SCREEN_HEIGHT - 80)

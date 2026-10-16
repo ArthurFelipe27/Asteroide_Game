@@ -1,6 +1,6 @@
 """
 Módulo da entidade Projectile (Projéteis disparados pela nave do jogador).
-Possui identificação explícita de origem ('player').
+Possui identificação explícita de origem ('player') e rastreamento de trajeto anterior.
 """
 
 import pygame
@@ -22,6 +22,7 @@ class Projectile(pygame.sprite.Sprite):
         super().__init__()
         self.origin = "player"
         self.pos = pygame.Vector2(position)
+        self.prev_pos = pygame.Vector2(position)
         self.radius = PROJECTILE_RADIUS
         self.lifetime = PROJECTILE_LIFETIME
         self.age = 0.0
@@ -40,12 +41,13 @@ class Projectile(pygame.sprite.Sprite):
         self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
 
     def update(self, dt: float) -> None:
-        """Atualiza posição pelo tempo transcorrido e remove se expirar ou sair da tela."""
+        """Atualiza a posição pelo tempo transcorrido preservando o ponto anterior."""
         self.age += dt
         if self.age >= self.lifetime:
             self.kill()
             return
 
+        self.prev_pos = pygame.Vector2(self.pos)
         self.pos += self.velocity * dt
         self.rect.center = (round(self.pos.x), round(self.pos.y))
 

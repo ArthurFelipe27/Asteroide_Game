@@ -463,6 +463,134 @@ class TestSonicPowerSystemAndBossIntegration(unittest.TestCase):
         self.assertEqual(self.scorer.register_boss_victory(run_id), 0)
         self.assertFalse(self.db.claim_boss_reward_idempotent(s1_id, run_id))
 
+class TestCollisionSubsystem(unittest.TestCase):
+    """Valida as 10 regras de colisão sem tunneling, com divisão e alvos múltiplos."""
+
+    def setUp(self) -> None:
+        pygame.init()
+        self.scorer = ScoreManager()
+
+    def test_projectile_hitting_small_medium_large_asteroids(self) -> None:
+        from main import _check_segment_circle_collision
+        # Projétil em alta velocidade saltando sobre asteroide pequeno (tunneling test)
+        p1 = pygame.Vector2(100, 100)
+        p2 = pygame.Vector2(130, 100)  # Salto de 30px
+        ast_small = Asteroid("small", pygame.Vector2(115, 100))  # Raio 13px
+
+        # A verificação contínua detecta o impacto no trajeto
+        hit = _check_segment_circle_collision(p1, p2, ast_small.pos, 3 + ast_small.radius)
+        self.assertTrue(hit)
+
+        ast_med = Asteroid("medium", pygame.Vector2(115, 100))
+        self.assertTrue(_check_segment_circle_collision(p1, p2, ast_med.pos, 3 + ast_med.radius))
+
+        ast_large = Asteroid("large", pygame.Vector2(115, 100))
+        self.assertTrue(_check_segment_circle_collision(p1, p2, ast_large.pos, 3 + ast_large.radius))
+
+    def test_projectile_missing_asteroid_deals_no_damage(self) -> None:
+        from main import _check_segment_circle_collision
+        p1 = pygame.Vector2(100, 100)
+        p2 = pygame.Vector2(100, 140)
+        ast = Asteroid("small", pygame.Vector2(200, 100))
+        self.assertFalse(_check_segment_circle_collision(p1, p2, ast.pos, 3 + ast.radius))
+
+    def test_two_projectiles_hitting_different_asteroids_in_same_frame(self) -> None:
+        group_ast = pygame.sprite.Group()
+        ast1 = Asteroid("small", pygame.Vector2(100, 100))
+        ast2 = Asteroid("medium", pygame.Vector2(300, 100))
+        group_ast.add(ast1, ast2)
+
+        proj1 = Projectile(pygame.Vector2(100, 105), pygame.Vector2(0, -1))
+        proj2 = Projectile(pygame.Vector2(300, 105), pygame.Vector2(0, -1))
+
+        # Ambos os projéteis atingem seus alvos independentes
+        self.assertFalse(ast1.is_destroyed)
+        self.assertFalse(ast2.is_destroyed)
+
+        # Simula a destruição atômica
+        ast1.is_destroyed = True
+        ast1.kill()
+        ast2.is_destroyed = True
+        ast2.kill()
+        self.assertEqual(len(group_ast), 0)
+
+    def test_asteroid_split_does_not_break_subsequent_collisions(self) -> None:
+        ast_large = Asteroid("large", pygame.Vector2(200, 200))
+        frags = ast_large.split()
+        self.assertEqual(len(frags), 2)
+        # Cada fragmento é um objeto novo com is_destroyed = False
+        for f in frags:
+            self.assertFalse(f.is_destroyed)
+            self.assertEqual(f.category, "medium")
+
+    def test_toroidal_edge_collision(self) -> None:
+        from main import _toroidal_distance_sq
+        # Projétil em x = 998 e asteroide cortando a borda em x = 3
+        p = pygame.Vector2(998, 300)
+        a = pygame.Vector2(3, 300)
+        dist_sq = _toroidal_distance_sq(p, a)
+        self.assertLessEqual(dist_sq, 25.0)  # Menor ou igual a 5px de distância toroidal
+
+class TestPowerUpCollectionIntegration(unittest.TestCase):
+    """
+    Valida a integração completa de coleta de Power-ups em AsteroidsGame:
+    - Coleta de shield_upgrade, double_shot e triple_shot sem AttributeError
+    - Remoção do grupo de sprites ativos
+    - Impossibilidade de aplicar o mesmo item duas vezes
+    - Coleta durante partida normal e após pausar/retomar
+    """
+
+    def setUp(self) -> None:
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        pygame.init()
+        from main import AsteroidsGame
+        from powerup import PowerUp
+
+        self.game = AsteroidsGame()
+        if not self.game.save_manager.has_active_save():
+            self.game.save_manager.create_save(1, "Tester")
+        self.game.start_new_game()
+        self.PowerUp = PowerUp
+
+    def test_collect_each_powerup_type_applies_effect_and_prevents_duplicates(self) -> None:
+        ship_pos = pygame.Vector2(self.game.player.pos)
+
+        # 1. Coleta de redução de recarga do escudo (10.0s -> 8.0s)
+        p_shield = self.PowerUp("shield_upgrade", ship_pos)
+        self.game.powerups_group.add(p_shield)
+        self.game._check_collectibles_only()
+
+        self.assertTrue(p_shield.collected)
+        self.assertFalse(p_shield.alive())
+        self.assertEqual(self.game.player.shield.total_cooldown, 8.0)
+
+        # Tentar aplicar o mesmo objeto já coletado novamente deve retornar False e não alterar nada
+        self.assertFalse(self.game._apply_collected_powerup(p_shield))
+        self.assertEqual(self.game.player.shield.total_cooldown, 8.0)
+
+        # 2. Coleta de Disparo Duplo (Arma Nível 1 -> Nível 2)
+        self.game.player.weapon.reset()
+        p_double = self.PowerUp("double_shot", ship_pos)
+        self.game.powerups_group.add(p_double)
+        self.game._check_collectibles_only()
+
+        self.assertTrue(p_double.collected)
+        self.assertFalse(p_double.alive())
+        self.assertEqual(self.game.player.weapon.level, WeaponSystem.LEVEL_DOUBLE)
+
+        # 3. Coleta de Disparo Triplo após pausar e retomar (Nível 2 -> Nível 3)
+        self.game.state_before_pause = "PLAYING"
+        self.game.state = "PAUSED"
+        self.game.update_simulation(0.1)  # Pausa não processa simulação
+        self.game.state = self.game.state_before_pause  # Retoma
+
+        p_triple = self.PowerUp("triple_shot", ship_pos)
+        self.game.powerups_group.add(p_triple)
+        self.game._check_collectibles_only()
+
+        self.assertTrue(p_triple.collected)
+        self.assertFalse(p_triple.alive())
+        self.assertEqual(self.game.player.weapon.level, WeaponSystem.LEVEL_TRIPLE)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

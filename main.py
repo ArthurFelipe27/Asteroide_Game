@@ -1,7 +1,7 @@
 """
 Módulo principal de execução do jogo Asteroids 2D.
-Integra OVNIs Hostis, Batalha contra o Asteroid Boss (Entrada, Luta, Vitória),
-3 Slots de Save, Sistema de Moedas, Loja de Melhorias, Escudo e SQLite.
+Integra Vida Extra (Consumível), Poder Sônico [Tecla Q], OVNIs Hostis,
+Asteroid Boss, 3 Slots de Save, Economia de Moedas, Loja e SQLite.
 """
 
 import array
@@ -9,7 +9,7 @@ import math
 import random
 import sys
 import uuid
-from typing import List, Optional
+from typing import List, Optional, Set
 import pygame
 
 from settings import (
@@ -56,7 +56,7 @@ from ui import UIManager
 
 
 class Particle:
-    """Partícula visual para explosões, coleta de moedas e impactos."""
+    """Partícula visual para explosões, coleta de moedas, ondas e impactos."""
 
     def __init__(self, pos: pygame.Vector2, color: tuple, speed_max: float = 240.0) -> None:
         self.pos = pygame.Vector2(pos)
@@ -94,6 +94,8 @@ class SoundEffects:
             self.coin = self._tone(580, 1180, 0.10)
             self.shield_hit = self._tone(160, 60, 0.28)
             self.boss_alert = self._tone(140, 290, 0.45)
+            self.sonic_wave = self._tone(220, 920, 0.35)
+            self.extra_life = self._tone(320, 1040, 0.32)
             self.enabled = True
         except pygame.error:
             self.enabled = False
@@ -144,6 +146,14 @@ class SoundEffects:
     def play_boss_alert(self):
         if self.enabled:
             self.boss_alert.play()
+
+    def play_sonic_wave(self):
+        if self.enabled:
+            self.sonic_wave.play()
+
+    def play_extra_life(self):
+        if self.enabled:
+            self.extra_life.play()
 
 
 class AsteroidsGame:
@@ -196,6 +206,7 @@ class AsteroidsGame:
         self.boss: Optional[AsteroidBoss] = None
         self.boss_intro = BossIntroSequence()
         self.victory_seq = VictorySequence()
+        self._destroyed_asteroid_ids: Set[int] = set()
 
         self.high_score = 0
         self.last_committed_session_coins = 0
@@ -227,8 +238,8 @@ class AsteroidsGame:
 
     def start_new_game(self) -> None:
         """
-        Inicia uma nova partida com ID único (run_id), aplicando as melhorias
-        permanentes do save ativo e resetando o gatilho de 500m do Boss.
+        Inicia uma nova partida carregando melhorias permanentes (Escudo, Armas,
+        Poder Sônico) e o inventário de Vida Extra do save ativo.
         """
         if not self.save_manager.has_active_save():
             empty_slot = self.save_manager.get_first_empty_slot_number()
@@ -241,14 +252,19 @@ class AsteroidsGame:
 
         profile = self.save_manager.refresh_active_profile()
         unlocked = profile.get("upgrades", []) if profile else []
+        extra_life_units = int(profile.get("extra_life", 0)) if profile else 0
 
         self.current_run_id = uuid.uuid4().hex
         self.boss_encounter_triggered = False
         self.boss_reward_claimed = False
         self.boss = None
+        self._destroyed_asteroid_ids.clear()
 
         self.scoring.reset()
-        self.player.reset(unlocked_upgrades=unlocked)
+        self.player.reset(
+            unlocked_upgrades=unlocked,
+            extra_life_units=extra_life_units
+        )
         self.asteroids_group.empty()
         self.projectiles_group.empty()
         self.ufos_group.empty()
@@ -294,6 +310,82 @@ class AsteroidsGame:
             self.top_scores_cache = self.db.get_top_scores(10, save_id=save_id)
         else:
             self.top_scores_cache = self.db.get_top_scores(10, save_id=None)
+
+    def _destroy_asteroid_entity(self, ast: Asteroid) -> bool:
+        """
+        Função centralizada de destruição de asteroides comuns.
+        Utilizada tanto pelos projéteis normais quanto pelo Poder Sônico.
+        Garante que o mesmo asteroide nunca conceda pontos/moedas ou se divida duas vezes.
+        """
+        ast_id = id(ast)
+        if ast_id in self._destroyed_asteroid_ids or getattr(ast, "dissolving", False):
+            return False
+
+        self._destroyed_asteroid_ids.add(ast_id)
+        ast.kill()
+        self.scoring.register_asteroid_destruction(ast.category)
+        self._spawn_explosion(ast.pos, 14, [COLOR_ORANGE, COLOR_YELLOW, COLOR_WHITE])
+
+        for frag in ast.split():
+            self.asteroids_group.add(frag)
+        return True
+
+    def _try_trigger_sonic_power(self) -> None:
+        """
+        Processa o acionamento do Poder Sônico (Tecla Q) durante o combate ativo.
+        """
+        if not self.player.alive_status or self.state not in ("PLAYING", "BOSS_FIGHT"):
+            return
+
+        if not self.player.sonic_power.unlocked:
+            self.ui.notify("PODER SÔNICO BLOQUEADO! Desbloqueie na Loja.", COLOR_RED, 2.0)
+            return
+
+        if not self.player.sonic_power.is_ready:
+            rem = self.player.sonic_power.cooldown_remaining
+            self.ui.notify(f"PODER SÔNICO EM RECARGA ({rem:0.1f}s restantes)", COLOR_YELLOW, 1.8)
+            return
+
+        active_boss = self.boss if self.state == "BOSS_FIGHT" else None
+        outcome = self.player.sonic_power.activate(
+            ship_pos=self.player.pos,
+            asteroids_group=self.asteroids_group,
+            boss=active_boss
+        )
+
+        if not outcome["activated"]:
+            return
+
+        self.sfx.play_sonic_wave()
+        self._spawn_explosion(
+            self.player.pos, 26, [COLOR_CYAN, COLOR_PURPLE, COLOR_WHITE], 340.0
+        )
+
+        destroyed_count = 0
+        for hit_ast in outcome["hit_asteroids"]:
+            if self._destroy_asteroid_entity(hit_ast):
+                destroyed_count += 1
+
+        if destroyed_count > 0:
+            self.sfx.play_explosion()
+
+        if outcome["boss_hit"] and self.boss is not None:
+            dmg = outcome["boss_damage_dealt"]
+            self.sfx.play_explosion()
+            self._spawn_explosion(
+                self.boss.pos, 32, [COLOR_CYAN, COLOR_PURPLE, COLOR_ORANGE, COLOR_WHITE], 310.0
+            )
+            self.ui.notify(f"PODER SÔNICO: -{dmg} HP", COLOR_CYAN, 2.6)
+
+            if self.boss.defeated:
+                self.state = "BOSS_DEFEATED"
+                self._handle_boss_defeat_transition()
+        else:
+            self.ui.notify(
+                f"ONDA SÔNICA ATIVADA! ({destroyed_count} asteroides atingidos)",
+                COLOR_CYAN,
+                2.2
+            )
 
     # =========================================================================
     # PROCESSAMENTO DE EVENTOS
@@ -451,6 +543,8 @@ class AsteroidsGame:
                 for p in projectiles:
                     self.projectiles_group.add(p)
                 self.sfx.play_laser()
+        elif event.key == pygame.K_q and self.state in ("PLAYING", "BOSS_FIGHT"):
+            self._try_trigger_sonic_power()
 
     def _handle_paused_events(self, event: pygame.event.Event) -> None:
         if event.key in (pygame.K_ESCAPE, pygame.K_p):
@@ -488,14 +582,9 @@ class AsteroidsGame:
     # =========================================================================
 
     def _start_boss_encounter(self) -> None:
-        """
-        Inicia a transição cinematográfica para o Asteroid Boss ao cruzar >= 500m.
-        Acionado uma única vez por partida.
-        """
         self.boss_encounter_triggered = True
         self.sfx.play_boss_alert()
 
-        # Remove projéteis temporários e OVNIs para evitar colisões invisíveis na transição
         self.projectiles_group.empty()
         self.enemy_projectiles_group.empty()
         self.boss_debris_group.empty()
@@ -508,12 +597,6 @@ class AsteroidsGame:
         self.state = "BOSS_INTRO"
 
     def _handle_boss_defeat_transition(self) -> None:
-        """
-        Processa a derrota do Asteroid Boss:
-        - Interrompe ataques e limpa detritos hostis imediatamente
-        - Concede +500 pontos e +100 moedas permanentes de forma idempotente
-        - Inicia a sequência de vitória
-        """
         if self.boss is None:
             return
 
@@ -552,9 +635,6 @@ class AsteroidsGame:
 
         keys = pygame.key.get_pressed()
 
-        # ---------------------------------------------------------------------
-        # ESTADO: BOSS_INTRO (Sequência Cinematográfica de Entrada)
-        # ---------------------------------------------------------------------
         if self.state == "BOSS_INTRO":
             if self.player.alive_status:
                 self.player.handle_Update(dt, keys)
@@ -567,7 +647,6 @@ class AsteroidsGame:
                 self.state = "BOSS_FIGHT"
             return
 
-        # Disparo contínuo da nave nos estados de combate ativo
         if keys[pygame.K_SPACE] and self.player.alive_status:
             projectiles = self.player.try_shoot()
             if projectiles:
@@ -575,7 +654,6 @@ class AsteroidsGame:
                     self.projectiles_group.add(p)
                 self.sfx.play_laser()
 
-        # Movimento da nave e progressão de distância
         if self.player.alive_status:
             pixels_moved = self.player.handle_Update(dt, keys)
             if self.state in ("PLAYING", "VICTORY"):
@@ -590,7 +668,6 @@ class AsteroidsGame:
         self.powerups_group.update(dt)
         self.coins_group.update(dt)
 
-        # Spawn de Power-ups e Moedas continua ativo para auxiliar o jogador
         new_powerup = self.powerup_spawner.try_spawn(
             dt, self.player.pos, len(self.powerups_group)
         )
@@ -603,9 +680,6 @@ class AsteroidsGame:
         if new_coin:
             self.coins_group.add(new_coin)
 
-        # ---------------------------------------------------------------------
-        # ESTADO: PLAYING (Jogo Normal + OVNIs + Gatilho dos 500m)
-        # ---------------------------------------------------------------------
         if self.state == "PLAYING":
             self.asteroids_group.update(dt)
             for ufo in list(self.ufos_group):
@@ -614,7 +688,6 @@ class AsteroidsGame:
                     self.sfx.play_ufo_laser()
             self.enemy_projectiles_group.update(dt)
 
-            # Gatilho único ao atingir ou ultrapassar 500 metros
             if (
                 not self.boss_encounter_triggered
                 and self.scoring.distance_meters >= BOSS_TRIGGER_DISTANCE
@@ -622,7 +695,6 @@ class AsteroidsGame:
                 self._start_boss_encounter()
                 return
 
-            # Geração de Asteroides
             self.spawn_timer += dt
             dynamic_interval = max(
                 MIN_SPAWN_INTERVAL,
@@ -637,7 +709,6 @@ class AsteroidsGame:
                     spawn_edge_asteroid(self.player.pos, self.scoring.distance_meters)
                 )
 
-            # Geração de OVNIs Hostis
             new_ufo = self.ufo_spawner.try_spawn(
                 dt,
                 self.player.pos,
@@ -649,9 +720,6 @@ class AsteroidsGame:
 
             self._check_collisions()
 
-        # ---------------------------------------------------------------------
-        # ESTADO: BOSS_FIGHT (Combate contra o Asteroid Boss)
-        # ---------------------------------------------------------------------
         elif self.state == "BOSS_FIGHT":
             if self.boss is not None:
                 prev_phase = self.boss.phase
@@ -667,9 +735,6 @@ class AsteroidsGame:
                 self.state = "BOSS_DEFEATED"
                 self._handle_boss_defeat_transition()
 
-        # ---------------------------------------------------------------------
-        # ESTADO: VICTORY (Animação de Explosão do Boss e Retomada)
-        # ---------------------------------------------------------------------
         elif self.state == "VICTORY":
             if self.victory_seq.should_emit_explosion_burst():
                 offset = pygame.Vector2(
@@ -691,7 +756,6 @@ class AsteroidsGame:
                 self.ui.notify("Setor limpo! Retomando navegação espacial!", COLOR_CYAN, 2.5)
 
     def _check_collectibles_only(self) -> None:
-        """Verifica coleta de moedas e power-ups pela nave."""
         if not self.player.alive_status:
             return
 
@@ -718,9 +782,15 @@ class AsteroidsGame:
 
     def _handle_hostile_hit_on_player(self, reason_label: str) -> None:
         """
-        Aplica a regra unificada de sobrevivência da nave contra qualquer ameaça
-        (asteroide, tiro de OVNI, detrito do Boss ou contato com o Boss).
+        Ordem estrita de proteção da nave ao sofrer um impacto:
+        0. Se estiver sob invulnerabilidade pós-Vida Extra (2s), ignora o impacto sem consumir nada.
+        1. Verifica se existe uma carga de escudo disponível e a consome.
+        2. Caso não haja escudo, verifica se existe uma Vida Extra e a consome (persistindo no SQLite).
+        3. Se não existir nenhuma proteção disponível, encerra a partida.
         """
+        if self.player.extra_life.is_invulnerable:
+            return
+
         if self.player.shield.absorb_impact():
             self.sfx.play_shield_hit()
             self._spawn_explosion(
@@ -732,8 +802,24 @@ class AsteroidsGame:
                 COLOR_YELLOW,
                 2.5
             )
-        else:
-            self._trigger_game_over()
+            return
+
+        save_id = (
+            int(self.save_manager.active_profile["id"])
+            if self.save_manager.has_active_save()
+            else None
+        )
+        if self.player.extra_life.try_consume_on_fatal_hit(db=self.db, save_id=save_id):
+            if save_id is not None:
+                self.save_manager.refresh_active_profile()
+            self.sfx.play_extra_life()
+            self._spawn_explosion(
+                self.player.pos, 32, [COLOR_GREEN, COLOR_YELLOW, COLOR_WHITE], 340.0
+            )
+            self.ui.notify("VIDA EXTRA UTILIZADA! (2s Invulnerável)", COLOR_GREEN, 3.0)
+            return
+
+        self._trigger_game_over()
 
     def _check_collisions(self) -> None:
         # 1. Projéteis do Jogador vs Asteroides Comuns
@@ -746,12 +832,8 @@ class AsteroidsGame:
                 if proj.pos.distance_to(ast.pos) <= proj.radius + ast.radius:
                     proj.has_hit = True
                     proj.kill()
-                    ast.kill()
-                    self.scoring.register_asteroid_destruction(ast.category)
-                    self.sfx.play_explosion()
-                    self._spawn_explosion(ast.pos, 14, [COLOR_ORANGE, COLOR_YELLOW, COLOR_WHITE])
-                    for frag in ast.split():
-                        self.asteroids_group.add(frag)
+                    if self._destroy_asteroid_entity(ast):
+                        self.sfx.play_explosion()
                     break
 
         # 2. Projéteis do Jogador vs OVNIs
@@ -828,7 +910,7 @@ class AsteroidsGame:
                     return
                 break
 
-        # 8. OVNIs vs Nave (Colisão direta)
+        # 8. OVNIs vs Nave
         for ufo in list(self.ufos_group):
             if self.player.pos.distance_to(ufo.pos) <= (self.player.radius + ufo.radius) * 0.85:
                 ufo.kill()
@@ -837,10 +919,9 @@ class AsteroidsGame:
                     return
                 break
 
-        # 9. Asteroid Boss vs Nave (Colisão direta com o corpo do chefe)
+        # 9. Asteroid Boss vs Nave
         if self.state == "BOSS_FIGHT" and self.boss is not None and not self.boss.defeated:
             if self.player.pos.distance_to(self.boss.pos) <= (self.player.radius + self.boss.radius) * 0.88:
-                # Empurra a nave para fora do raio do Boss para evitar colisões consecutivas no mesmo frame
                 push_dir = self.player.pos - self.boss.pos
                 if push_dir.length_squared() == 0:
                     push_dir = pygame.Vector2(0, 1)
@@ -957,7 +1038,6 @@ class AsteroidsGame:
             self.ufos_group.draw(scene_surface)
             self.enemy_projectiles_group.draw(scene_surface)
 
-            # Desenha rastros dos detritos do Boss e os próprios detritos
             for debris in self.boss_debris_group:
                 for t_pos in debris.trail:
                     pygame.draw.circle(
@@ -1005,6 +1085,8 @@ class AsteroidsGame:
                 session_coins=self.scoring.session_coins,
                 shield=self.player.shield,
                 weapon=self.player.weapon,
+                extra_life=self.player.extra_life,
+                sonic_power=self.player.sonic_power,
                 boss=active_boss_for_hud
             )
 
@@ -1046,7 +1128,6 @@ class AsteroidsGame:
                 label = "Ranking Geral (Todos os Perfis)"
             self.ui.draw_high_scores(scene_surface, self.top_scores_cache, label)
 
-        # Aplica tremor de tela moderado durante a entrada do Asteroid Boss
         shake_offset = (
             self.boss_intro.screen_shake_offset if self.state == "BOSS_INTRO" else (0, 0)
         )

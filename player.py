@@ -1,11 +1,11 @@
 """
 Módulo da entidade Player (Nave Espacial controlada pelo jogador).
-Integrada com Escudo Recarregável, Armamento e Melhorias Permanentes do Save.
+Integrada com Escudo Recarregável, Armamento, Vida Extra e Poder Sônico.
 """
 
 import math
 import random
-from typing import List
+from typing import List, Optional
 import pygame
 from settings import (
     SCREEN_WIDTH,
@@ -16,7 +16,6 @@ from settings import (
     PLAYER_FRICTION,
     PLAYER_MAX_SPEED,
     PLAYER_SHOOT_COOLDOWN,
-    SHIELD_BASE_MAX_CHARGES,
     COLOR_CYAN,
     COLOR_WHITE,
     COLOR_ORANGE,
@@ -25,11 +24,13 @@ from settings import (
 from projectile import Projectile
 from shield import ShieldSystem
 from weapon import WeaponSystem
+from extra_life import ExtraLifeSystem
+from sonic_power import SonicPowerSystem
 from shop import ShopManager
 
 
 class Player(pygame.sprite.Sprite):
-    """Representa a nave do jogador com propulsão inercial, escudo e armamento."""
+    """Representa a nave do jogador com propulsão, escudo, armas, vida extra e poder sônico."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -43,16 +44,22 @@ class Player(pygame.sprite.Sprite):
 
         self.shield = ShieldSystem()
         self.weapon = WeaponSystem()
+        self.extra_life = ExtraLifeSystem()
+        self.sonic_power = SonicPowerSystem()
 
         surface_size = 64
         self.image = pygame.Surface((surface_size, surface_size), pygame.SRCALPHA)
         self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
         self._render_ship()
 
-    def reset(self, unlocked_upgrades: List[str] = None) -> None:
+    def reset(
+        self,
+        unlocked_upgrades: Optional[List[str]] = None,
+        extra_life_units: int = 0
+    ) -> None:
         """
         Reinicia a nave aplicando automaticamente as melhorias permanentes
-        adquiridas no perfil ativo.
+        e o inventário de Vida Extra do perfil ativo.
         """
         self.pos.update(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2)
         self.velocity.update(0, 0)
@@ -61,11 +68,16 @@ class Player(pygame.sprite.Sprite):
         self.is_thrusting = False
         self.alive_status = True
 
-        loadout = ShopManager.resolve_starting_loadout(unlocked_upgrades or [])
+        loadout = ShopManager.resolve_starting_loadout(
+            unlocked_upgrades or [], extra_life_units=extra_life_units
+        )
         self.shield.reset(max_charges=loadout["max_shield_charges"])
         self.weapon.reset()
         if loadout["starting_weapon_level"] > WeaponSystem.LEVEL_SINGLE:
             self.weapon.upgrade_to(loadout["starting_weapon_level"])
+
+        self.extra_life.reset(available_units=loadout["extra_life_units"])
+        self.sonic_power.reset(unlocked=loadout["sonic_unlocked"])
 
         self._render_ship()
         self.rect.center = (round(self.pos.x), round(self.pos.y))
@@ -80,6 +92,8 @@ class Player(pygame.sprite.Sprite):
             return 0.0
 
         self.shield.update(dt)
+        self.extra_life.update(dt)
+        self.sonic_power.update(dt)
 
         if self.shoot_timer > 0.0:
             self.shoot_timer = max(0.0, self.shoot_timer - dt)
@@ -134,8 +148,11 @@ class Player(pygame.sprite.Sprite):
         )
 
     def draw_shield(self, surface: pygame.Surface) -> None:
+        """Renderiza escudo, halo de invulnerabilidade da Vida Extra e ondas sônicas."""
+        self.sonic_power.draw(surface)
         if self.alive_status:
             self.shield.draw(surface, self.pos, self.radius)
+            self.extra_life.draw_invulnerability_effect(surface, self.pos, self.radius)
 
     def _render_ship(self) -> None:
         self.image.fill((0, 0, 0, 0))

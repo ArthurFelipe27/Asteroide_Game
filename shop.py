@@ -1,16 +1,31 @@
 """
-Módulo da Loja de Melhorias Permanentes (ShopManager).
-Centraliza catálogo, preços, validação de compras e preparação de partida.
+Módulo da Loja de Melhorias e Consumíveis (ShopManager).
+Centraliza catálogo, preços, validação de compras permanentes e consumíveis,
+e preparação do equipamento inicial da partida.
 """
 
 from typing import List, Dict, Any, Tuple
 from database import DatabaseManager
-from settings import SHOP_CATALOG, SHIELD_BASE_MAX_CHARGES
+from settings import (
+    SHOP_CATALOG,
+    SHIELD_BASE_MAX_CHARGES,
+    EXTRA_LIFE_KEY,
+    EXTRA_LIFE_MAX_UNITS,
+    SONIC_POWER_KEY
+)
 from weapon import WeaponSystem
 
 
 class ShopManager:
-    """Gerencia a loja de melhorias permanentes e sua aplicação nos perfis."""
+    """Gerencia a loja de melhorias permanentes e itens consumíveis."""
+
+    ORDERED_KEYS = [
+        "extra_shield",
+        "starter_double_shot",
+        "starter_triple_shot",
+        "extra_life",
+        "sonic_power"
+    ]
 
     def __init__(self, db: DatabaseManager) -> None:
         self.db = db
@@ -19,32 +34,48 @@ class ShopManager:
     def get_store_items_for_save(self, save_id: int) -> List[Dict[str, Any]]:
         """
         Retorna a lista de itens da loja enriquecida com o estado atual
-        para o perfil informado (desbloqueada, disponível ou saldo insuficiente).
+        para o perfil informado (desbloqueada, disponível no inventário ou saldo insuficiente).
         """
         profile = self.db.get_save_by_id(save_id)
         coins = int(profile["coins"]) if profile else 0
         unlocked = set(self.db.get_unlocked_upgrades(save_id))
+        consumables = profile.get("consumables", {}) if profile else {}
 
         items: List[Dict[str, Any]] = []
-        ordered_keys = ["extra_shield", "starter_double_shot", "starter_triple_shot"]
-        for key in ordered_keys:
+        for key in self.ORDERED_KEYS:
             data = self.catalog[key]
-            is_unlocked = key in unlocked
-            can_afford = coins >= int(data["price"])
+            item_type = data.get("type", "permanent")
+            price = int(data["price"])
+            can_afford = coins >= price
 
-            if is_unlocked:
-                status = "DESBLOQUEADA"
-            elif can_afford:
-                status = "DISPONÍVEL"
+            if item_type == "consumable":
+                qty = int(consumables.get(key, 0))
+                max_qty = int(data.get("max_quantity", EXTRA_LIFE_MAX_UNITS))
+                is_unlocked = qty >= max_qty
+                if is_unlocked:
+                    status = f"DISPONÍVEL ({qty}/{max_qty})"
+                elif can_afford:
+                    status = f"COMPRAR ({qty}/{max_qty})"
+                else:
+                    status = "SALDO INSUFICIENTE"
             else:
-                status = "SALDO INSUFICIENTE"
+                qty = 1 if key in unlocked else 0
+                is_unlocked = key in unlocked
+                if is_unlocked:
+                    status = "DESBLOQUEADA"
+                elif can_afford:
+                    status = "DISPONÍVEL"
+                else:
+                    status = "SALDO INSUFICIENTE"
 
             items.append({
                 "key": key,
+                "type": item_type,
                 "name": data["name"],
                 "description": data["description"],
                 "effect_text": data["effect_text"],
-                "price": int(data["price"]),
+                "price": price,
+                "quantity": qty,
                 "is_unlocked": is_unlocked,
                 "can_afford": can_afford,
                 "status": status
@@ -52,25 +83,43 @@ class ShopManager:
         return items
 
     def buy_upgrade(self, save_id: int, upgrade_key: str) -> Tuple[bool, str]:
-        """Valida o item no catálogo e executa a transação atômica de compra."""
+        """
+        Processa a compra de qualquer item do catálogo (permanente ou consumível).
+        """
         if upgrade_key not in self.catalog:
-            return False, "Melhoria inexistente no catálogo."
+            return False, "Item inexistente no catálogo da loja."
 
         item = self.catalog[upgrade_key]
+        price = int(item["price"])
+
+        if item.get("type") == "consumable":
+            max_qty = int(item.get("max_quantity", EXTRA_LIFE_MAX_UNITS))
+            return self.db.purchase_consumable(
+                save_id=save_id,
+                item_key=upgrade_key,
+                price=price,
+                max_quantity=max_qty
+            )
+
         return self.db.purchase_upgrade(
             save_id=save_id,
             upgrade_key=upgrade_key,
-            price=int(item["price"])
+            price=price
         )
 
     @staticmethod
-    def resolve_starting_loadout(unlocked_upgrades: List[str]) -> Dict[str, int]:
+    def resolve_starting_loadout(
+        unlocked_upgrades: List[str],
+        extra_life_units: int = 0
+    ) -> Dict[str, Any]:
         """
-        Determina a configuração inicial da nave a partir das melhorias compradas:
+        Determina a configuração inicial da nave a partir do save ativo:
         - Escudo: 1 carga base (+1 se 'extra_shield' estiver desbloqueado)
-        - Arma: aplica sempre o maior nível adquirido (Triplo > Duplo > Simples)
+        - Arma: maior nível adquirido (Triplo > Duplo > Simples)
+        - Poder Sônico: True se 'sonic_power' estiver desbloqueado
+        - Vida Extra: unidades presentes no inventário (0 ou 1)
         """
-        unlocked_set = set(unlocked_upgrades)
+        unlocked_set = set(unlocked_upgrades or [])
 
         max_shield_charges = SHIELD_BASE_MAX_CHARGES
         if "extra_shield" in unlocked_set:
@@ -82,7 +131,11 @@ class ShopManager:
         elif "starter_double_shot" in unlocked_set:
             starting_weapon_level = WeaponSystem.LEVEL_DOUBLE
 
+        sonic_unlocked = SONIC_POWER_KEY in unlocked_set
+
         return {
             "max_shield_charges": max_shield_charges,
-            "starting_weapon_level": starting_weapon_level
+            "starting_weapon_level": starting_weapon_level,
+            "sonic_unlocked": sonic_unlocked,
+            "extra_life_units": max(0, min(1, int(extra_life_units)))
         }

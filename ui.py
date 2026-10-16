@@ -1,7 +1,7 @@
 """
 Módulo de Interface Gráfica (UI):
-Menu Principal, Gerenciador de Saves, Loja, Barra de Vida do Asteroid Boss,
-Sequências Cinematográficas (Entrada e Vitória), HUD e Ranking.
+Menu Principal, Gerenciador de Saves, Loja (5 itens), Barra de Vida do Boss,
+HUD com Vida Extra e Poder Sônico [Tecla Q], Cinemáticas e Ranking.
 """
 
 import math
@@ -26,6 +26,8 @@ from settings import (
 )
 from shield import ShieldSystem
 from weapon import WeaponSystem
+from extra_life import ExtraLifeSystem
+from sonic_power import SonicPowerSystem
 from boss import AsteroidBoss
 
 
@@ -48,10 +50,10 @@ class UIManager:
 
     def __init__(self) -> None:
         pygame.font.init()
-        self.font_title = pygame.font.SysFont("consolas", 44, bold=True)
-        self.font_subtitle = pygame.font.SysFont("consolas", 24, bold=True)
-        self.font_hud = pygame.font.SysFont("consolas", 19, bold=True)
-        self.font_body = pygame.font.SysFont("consolas", 17)
+        self.font_title = pygame.font.SysFont("consolas", 42, bold=True)
+        self.font_subtitle = pygame.font.SysFont("consolas", 22, bold=True)
+        self.font_hud = pygame.font.SysFont("consolas", 18, bold=True)
+        self.font_body = pygame.font.SysFont("consolas", 16)
         self.font_small = pygame.font.SysFont("consolas", 14)
 
         self.stars = [
@@ -83,7 +85,7 @@ class UIManager:
     def draw_notifications(self, surface: pygame.Surface, start_y: int = 118) -> None:
         for idx, notif in enumerate(self.notifications):
             banner_surf = self.font_hud.render(f"★ {notif.text} ★", True, notif.color)
-            banner_rect = banner_surf.get_rect(center=(SCREEN_WIDTH // 2, start_y + idx * 25))
+            banner_rect = banner_surf.get_rect(center=(SCREEN_WIDTH // 2, start_y + idx * 24))
             surface.blit(banner_surf, banner_rect)
 
     # =========================================================================
@@ -91,7 +93,6 @@ class UIManager:
     # =========================================================================
 
     def draw_boss_health_bar(self, surface: pygame.Surface, boss: AsteroidBoss) -> None:
-        """Renderiza a barra de vida horizontal do Asteroid Boss no topo da tela."""
         bar_width = 520
         bar_height = 20
         x = (SCREEN_WIDTH - bar_width) // 2
@@ -117,7 +118,6 @@ class UIManager:
     def draw_boss_intro_overlay(
         self, surface: pygame.Surface, intro_phase: int, elapsed: float
     ) -> None:
-        """Renderiza o efeito de alerta e mensagens da sequência de chegada do Boss."""
         pulse = (math.sin(elapsed * 10.0) + 1.0) / 2.0
         overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
         overlay.fill((35, 5, 10, int(45 + 55 * pulse)))
@@ -146,7 +146,6 @@ class UIManager:
     def draw_victory_banner(
         self, surface: pygame.Surface, reward_points: int, reward_coins: int
     ) -> None:
-        """Exibe o banner comemorativo de vitória e recompensas ao derrotar o Boss."""
         panel = pygame.Rect(SCREEN_WIDTH // 2 - 310, SCREEN_HEIGHT // 2 - 95, 620, 175)
         pygame.draw.rect(surface, (14, 28, 24), panel, border_radius=12)
         pygame.draw.rect(surface, COLOR_GOLD, panel, width=3, border_radius=12)
@@ -169,7 +168,7 @@ class UIManager:
         surface.blit(c_surf, c_surf.get_rect(center=(SCREEN_WIDTH // 2, panel.y + 136)))
 
     # =========================================================================
-    # HUD DE PARTIDA
+    # HUD DE PARTIDA (COM VIDA EXTRA E PODER SÔNICO)
     # =========================================================================
 
     def draw_hud(
@@ -183,6 +182,8 @@ class UIManager:
         session_coins: int,
         shield: ShieldSystem,
         weapon: WeaponSystem,
+        extra_life: Optional[ExtraLifeSystem] = None,
+        sonic_power: Optional[SonicPowerSystem] = None,
         boss: Optional[AsteroidBoss] = None
     ) -> None:
         surface.blit(self.font_hud.render(f"PONTOS: {score}", True, COLOR_WHITE), (20, 14))
@@ -210,9 +211,10 @@ class UIManager:
         if boss is not None and not boss.defeated:
             self.draw_boss_health_bar(surface, boss)
 
-        panel_rect = pygame.Rect(18, SCREEN_HEIGHT - 92, 390, 76)
-        pygame.draw.rect(surface, (16, 20, 32), panel_rect, border_radius=6)
-        pygame.draw.rect(surface, COLOR_DARK_GRAY, panel_rect, width=1, border_radius=6)
+        # Painel Inferior Esquerdo: Escudo e Armamento
+        panel_left = pygame.Rect(18, SCREEN_HEIGHT - 92, 390, 76)
+        pygame.draw.rect(surface, (16, 20, 32), panel_left, border_radius=6)
+        pygame.draw.rect(surface, COLOR_DARK_GRAY, panel_left, width=1, border_radius=6)
 
         if shield.charges == shield.max_charges:
             shield_txt = (
@@ -257,10 +259,62 @@ class UIManager:
         )
         surface.blit(w_surf, (28, SCREEN_HEIGHT - 44))
 
+        # Painel Inferior Direito: Vida Extra e Poder Sônico [Tecla Q]
+        panel_right = pygame.Rect(SCREEN_WIDTH - 388, SCREEN_HEIGHT - 92, 370, 76)
+        pygame.draw.rect(surface, (16, 20, 32), panel_right, border_radius=6)
+        pygame.draw.rect(surface, COLOR_DARK_GRAY, panel_right, width=1, border_radius=6)
+
+        if extra_life is not None:
+            if extra_life.is_invulnerable:
+                el_txt = f"VIDA EXTRA: {extra_life.available_units} [INVULNERÁVEL: {extra_life.invulnerable_timer:0.1f}s]"
+                el_color = COLOR_YELLOW
+            elif extra_life.available_units > 0:
+                el_txt = f"Vida Extra: {extra_life.available_units} (Pronta p/ Impacto Fatal)"
+                el_color = COLOR_GREEN
+            else:
+                el_txt = "Vida Extra: 0"
+                el_color = COLOR_GRAY
+            surface.blit(
+                self.font_small.render(el_txt, True, el_color),
+                (panel_right.x + 12, SCREEN_HEIGHT - 84)
+            )
+
+        if sonic_power is not None:
+            if not sonic_power.unlocked:
+                sp_txt = "PODER SÔNICO [Q]: BLOQUEADO (Loja)"
+                sp_color = COLOR_GRAY
+                sp_prog = 0.0
+            elif sonic_power.is_ready:
+                sp_txt = "PODER SÔNICO [Q]: DISPONÍVEL!"
+                sp_color = COLOR_CYAN
+                sp_prog = 1.0
+            else:
+                sp_txt = f"PODER SÔNICO [Q]: RECARGA ({sonic_power.cooldown_remaining:0.1f}s)"
+                sp_color = COLOR_PURPLE
+                sp_prog = 1.0 - (
+                    sonic_power.cooldown_remaining / max(0.001, sonic_power.cooldown_duration)
+                )
+
+            surface.blit(
+                self.font_small.render(sp_txt, True, sp_color),
+                (panel_right.x + 12, SCREEN_HEIGHT - 60)
+            )
+
+            s_bar_bg = pygame.Rect(panel_right.x + 12, SCREEN_HEIGHT - 36, 346, 8)
+            pygame.draw.rect(surface, (30, 35, 50), s_bar_bg, border_radius=3)
+            if sp_prog > 0.0:
+                s_bar_fill = pygame.Rect(
+                    panel_right.x + 12,
+                    SCREEN_HEIGHT - 36,
+                    int(346 * max(0.0, min(1.0, sp_prog))),
+                    8
+                )
+                pygame.draw.rect(surface, sp_color, s_bar_fill, border_radius=3)
+
         self.draw_notifications(surface)
 
     # =========================================================================
-    # MENU PRINCIPAL, SAVES E LOJA
+    # MENU PRINCIPAL, SAVES E LOJA (5 ITENS)
     # =========================================================================
 
     def draw_main_menu(
@@ -273,7 +327,7 @@ class UIManager:
         title_surf = self.font_title.render("ASTEROIDS 2D", True, COLOR_CYAN)
         surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 75)))
 
-        box_rect = pygame.Rect(SCREEN_WIDTH // 2 - 285, 118, 570, 74)
+        box_rect = pygame.Rect(SCREEN_WIDTH // 2 - 310, 118, 620, 74)
         pygame.draw.rect(surface, (18, 24, 42), box_rect, border_radius=8)
         pygame.draw.rect(surface, COLOR_CYAN, box_rect, width=2, border_radius=8)
 
@@ -283,9 +337,9 @@ class UIManager:
                 f"MOEDAS: {active_profile['coins']}  |  RECORDE: {active_profile['high_score']} pts"
             )
             u_text = (
-                f"Melhorias: {active_profile['upgrades_count']}/3  |  "
-                f"Chefes Derrotados: {active_profile.get('total_bosses', 0)}  |  "
-                f"Partidas: {active_profile['total_matches']}"
+                f"Melhorias: {active_profile['upgrades_count']}/4  |  "
+                f"Vida Extra: {active_profile.get('extra_life', 0)}/1  |  "
+                f"Chefes: {active_profile.get('total_bosses', 0)}"
             )
             surface.blit(
                 self.font_hud.render(p_text, True, COLOR_GOLD),
@@ -311,7 +365,7 @@ class UIManager:
                 opt_surf, opt_surf.get_rect(center=(SCREEN_WIDTH // 2, 235 + idx * 52))
             )
 
-        footer = "Use [SETAS CIMA/BAIXO] para navegar e [ENTER] para confirmar"
+        footer = "Use [SETAS CIMA/BAIXO] para navegar e [ENTER] para confirmar  |  Em jogo: [Q] Poder Sônico"
         surface.blit(
             self.font_small.render(footer, True, COLOR_GRAY),
             self.font_small.render(footer, True, COLOR_GRAY).get_rect(center=(SCREEN_WIDTH // 2, 705))
@@ -361,10 +415,10 @@ class UIManager:
                     self.font_subtitle.render(name_str, True, COLOR_WHITE),
                     (card_rect.x + 24, card_rect.y + 16)
                 )
-                coins_str = f"Moedas: {slot_data['coins']}"
+                coins_str = f"Moedas: {slot_data['coins']} | Vida Extra: {slot_data.get('extra_life', 0)}"
                 surface.blit(
                     self.font_hud.render(coins_str, True, COLOR_GOLD),
-                    (card_rect.right - 220, card_rect.y + 18)
+                    (card_rect.right - 340, card_rect.y + 18)
                 )
 
                 col1 = [
@@ -374,7 +428,7 @@ class UIManager:
                 ]
                 col2 = [
                     f"Asteroides / OVNIs: {slot_data['total_asteroids']} / {slot_data.get('total_ufos', 0)}",
-                    f"Chefes / Melhorias: {slot_data.get('total_bosses', 0)} / {slot_data['upgrades_count']} de 3",
+                    f"Chefes / Melhorias: {slot_data.get('total_bosses', 0)} / {slot_data['upgrades_count']} de 4",
                     f"Última Sessão:      {str(slot_data['updated_at'])[:16]}"
                 ]
                 for r_idx, text in enumerate(col1):
@@ -464,49 +518,54 @@ class UIManager:
         store_items: List[Dict[str, Any]],
         selected_index: int
     ) -> None:
-        title_surf = self.font_title.render("LOJA DE MELHORIAS PERMANENTES", True, COLOR_GOLD)
-        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 55)))
+        """Renderiza a Loja com os 5 itens (3 melhorias originais + Vida Extra + Poder Sônico)."""
+        title_surf = self.font_title.render("LOJA DE MELHORIAS E HABILIDADES", True, COLOR_GOLD)
+        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 42)))
 
         prof_bar = (
             f"PERFIL ATIVO: Save {profile['slot_number']} ({profile['player_name']})   |   "
-            f"SALDO DISPONÍVEL: {profile['coins']} moedas"
+            f"SALDO: {profile['coins']} moedas   |   "
+            f"VIDA EXTRA: {profile.get('extra_life', 0)}/1"
         )
         surface.blit(
             self.font_hud.render(prof_bar, True, COLOR_CYAN),
-            self.font_hud.render(prof_bar, True, COLOR_CYAN).get_rect(center=(SCREEN_WIDTH // 2, 105))
+            self.font_hud.render(prof_bar, True, COLOR_CYAN).get_rect(center=(SCREEN_WIDTH // 2, 82))
         )
 
         for idx, item in enumerate(store_items):
             is_sel = idx == selected_index
-            card = pygame.Rect(85, 145 + idx * 155, SCREEN_WIDTH - 170, 138)
+            card = pygame.Rect(75, 110 + idx * 106, SCREEN_WIDTH - 150, 96)
             bg = (24, 30, 52) if is_sel else (15, 20, 34)
             border = COLOR_GOLD if is_sel else COLOR_DARK_GRAY
 
-            pygame.draw.rect(surface, bg, card, border_radius=10)
-            pygame.draw.rect(surface, border, card, width=2, border_radius=10)
+            pygame.draw.rect(surface, bg, card, border_radius=8)
+            pygame.draw.rect(surface, border, card, width=2, border_radius=8)
 
             surface.blit(
                 self.font_subtitle.render(item["name"], True, COLOR_WHITE),
-                (card.x + 22, card.y + 16)
+                (card.x + 18, card.y + 10)
             )
             price_str = f"Preço: {item['price']} moedas"
             surface.blit(
                 self.font_hud.render(price_str, True, COLOR_GOLD),
-                (card.right - 235, card.y + 18)
+                (card.right - 220, card.y + 12)
             )
 
             surface.blit(
                 self.font_body.render(item["description"], True, COLOR_GRAY),
-                (card.x + 22, card.y + 54)
+                (card.x + 18, card.y + 40)
             )
             surface.blit(
                 self.font_small.render(f"Efeito: {item['effect_text']}", True, COLOR_CYAN),
-                (card.x + 22, card.y + 84)
+                (card.x + 18, card.y + 66)
             )
 
             if item["is_unlocked"]:
                 status_color = COLOR_GREEN
-                btn_label = "[ JÁ DESBLOQUEADA ]"
+                if item.get("type") == "consumable":
+                    btn_label = "[ NO INVENTÁRIO (1/1) ]"
+                else:
+                    btn_label = "[ JÁ DESBLOQUEADA ]"
             elif item["can_afford"]:
                 status_color = COLOR_YELLOW
                 btn_label = "[ ENTER PARA COMPRAR ]"
@@ -516,15 +575,15 @@ class UIManager:
 
             surface.blit(
                 self.font_hud.render(btn_label, True, status_color),
-                (card.right - 265, card.y + 92)
+                (card.right - 265, card.y + 64)
             )
 
-        footer = "[SETAS CIMA/BAIXO] Selecionar Item  |  [ENTER] Comprar Melhoria  |  [ESC] Voltar"
+        footer = "[SETAS CIMA/BAIXO] Selecionar Item  |  [ENTER] Comprar  |  [ESC] Voltar"
         surface.blit(
             self.font_small.render(footer, True, COLOR_GREEN),
-            self.font_small.render(footer, True, COLOR_GREEN).get_rect(center=(SCREEN_WIDTH // 2, 690))
+            self.font_small.render(footer, True, COLOR_GREEN).get_rect(center=(SCREEN_WIDTH // 2, 705))
         )
-        self.draw_notifications(surface, start_y=635)
+        self.draw_notifications(surface, start_y=655)
 
     # =========================================================================
     # PAUSA, FIM DE JOGO E RANKING

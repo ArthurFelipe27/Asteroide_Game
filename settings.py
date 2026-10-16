@@ -1,7 +1,8 @@
 """
 Módulo de configurações globais e constantes do jogo Asteroids.
 Centraliza parâmetros de tela, física, pontuação, escudo, power-ups,
-economia de moedas, slots de salvamento, loja, OVNIs e Asteroid Boss.
+economia de moedas, slots de salvamento, loja, OVNIs, Asteroid Boss,
+Vida Extra e Poder Sônico.
 """
 
 import os
@@ -15,7 +16,7 @@ DB_PATH = os.path.join(BASE_DIR, "asteroids.db")
 SCREEN_WIDTH = 1000
 SCREEN_HEIGHT = 750
 FPS = 60
-TITLE = "Asteroids 2D - UFOs & Asteroid Boss Edition"
+TITLE = "Asteroids 2D - Sonic Power & Extra Life Edition"
 
 # Paleta de Cores (R, G, B)
 COLOR_BG = (10, 12, 22)
@@ -113,7 +114,7 @@ MAX_ACTIVE_ASTEROIDS = 28
 SAFE_SPAWN_RADIUS = 180.0
 
 # =====================================================================
-# SEÇÃO 12: SISTEMA DE SAVES, MOEDAS E LOJA DE MELHORIAS PERMANENTES
+# SEÇÃO 12 & 14: SISTEMA DE SAVES, MOEDAS, CONSUMÍVEIS E LOJA
 # =====================================================================
 
 MAX_SAVE_SLOTS = 3
@@ -130,9 +131,25 @@ COIN_SPAWN_INTERVAL = 7.5
 COIN_SPAWN_CHANCE = 0.80
 MAX_ACTIVE_COINS = 4
 
+# Configurações da Vida Extra (Seção 14.2)
+EXTRA_LIFE_KEY = "extra_life"
+EXTRA_LIFE_PRICE = 200
+EXTRA_LIFE_MAX_UNITS = 1
+EXTRA_LIFE_INVULNERABILITY_DURATION = 2.0  # Segundos de invulnerabilidade após ativação
+
+# Configurações do Poder Sônico (Seções 14.3 a 14.6)
+SONIC_POWER_KEY = "sonic_power"
+SONIC_POWER_PRICE = 300
+SONIC_COOLDOWN = 60.0                      # Segundos de recarga entre ativações
+SONIC_RADIUS = 300.0                       # Alcance em pixels da onda sônica
+SONIC_BOSS_DAMAGE = 100                    # Dano causado ao Asteroid Boss por ativação
+SONIC_WAVE_DURATION = 0.65                 # Duração visual da expansão da onda (segundos)
+
+# Catálogo Completo da Loja (Melhorias Permanentes + Consumíveis)
 SHOP_CATALOG = {
     "extra_shield": {
         "key": "extra_shield",
+        "type": "permanent",
         "name": "Escudo Extra",
         "description": "Inicia cada partida com +1 carga defensiva adicional.",
         "effect_text": "Capacidade inicial: 2 cargas de escudo",
@@ -140,6 +157,7 @@ SHOP_CATALOG = {
     },
     "starter_double_shot": {
         "key": "starter_double_shot",
+        "type": "permanent",
         "name": "Disparo Duplo Inicial",
         "description": "Inicia todas as partidas com o canhão duplo equipado.",
         "effect_text": "Armamento inicial Nível 2 (2 projéteis paralelos)",
@@ -147,10 +165,28 @@ SHOP_CATALOG = {
     },
     "starter_triple_shot": {
         "key": "starter_triple_shot",
+        "type": "permanent",
         "name": "Disparo Triplo Inicial",
         "description": "Inicia todas as partidas com o canhão triplo em leque.",
         "effect_text": "Armamento inicial Nível 3 (3 projéteis em 15°)",
         "price": 150
+    },
+    "extra_life": {
+        "key": EXTRA_LIFE_KEY,
+        "type": "consumable",
+        "max_quantity": EXTRA_LIFE_MAX_UNITS,
+        "name": "Vida Extra (Consumível)",
+        "description": "Sobrevive automaticamente a um impacto fatal quando sem escudo.",
+        "effect_text": "Uso único (Máx: 1 no inventário) + 2s invulnerável",
+        "price": EXTRA_LIFE_PRICE
+    },
+    "sonic_power": {
+        "key": SONIC_POWER_KEY,
+        "type": "permanent",
+        "name": "Poder Sônico [Tecla Q]",
+        "description": "Libera onda circular que destrói asteroides e causa dano ao Boss.",
+        "effect_text": f"Alcance: {int(SONIC_RADIUS)}px | Boss: -{SONIC_BOSS_DAMAGE} HP | Recarga: {int(SONIC_COOLDOWN)}s",
+        "price": SONIC_POWER_PRICE
     }
 }
 
@@ -158,7 +194,6 @@ SHOP_CATALOG = {
 # SEÇÃO 13: OVNIs INIMIGOS E BATALHA CONTRA O ASTEROID BOSS
 # =====================================================================
 
-# Configurações dos OVNIs Hostis
 UFO_RADIUS = 20
 UFO_SPEED = 135.0
 UFO_MAX_LIFETIME = 24.0
@@ -170,40 +205,33 @@ UFO_SHOOT_MIN_INTERVAL = 1.05
 UFO_POINTS_REWARD = 15
 UFO_COINS_REWARD = 5
 
-# Projéteis Hostis (OVNIs)
 ENEMY_PROJECTILE_SPEED = 330.0
 ENEMY_PROJECTILE_RADIUS = 5
 ENEMY_PROJECTILE_LIFETIME = 3.2
 MAX_ENEMY_PROJECTILES = 16
 
-# Asteroid Boss — Gatilho, Vida e Dano
 BOSS_TRIGGER_DISTANCE = 500.0
 BOSS_MAX_HEALTH = 500
-BOSS_PROJECTILE_DAMAGE = 10     # Cada projétil do jogador causa 10 de dano
+BOSS_PROJECTILE_DAMAGE = 10
 BOSS_RADIUS = 88
-BOSS_TARGET_Y = 165.0           # Posição vertical de combate
-BOSS_HORIZONTAL_SPEED = 85.0    # Velocidade de oscilação Fase 1
-BOSS_PHASE2_SPEED_MULT = 1.45   # Multiplicador de velocidade na Fase 2
+BOSS_TARGET_Y = 165.0
+BOSS_HORIZONTAL_SPEED = 85.0
+BOSS_PHASE2_SPEED_MULT = 1.45
 
-# Sequência Cinematográfica de Entrada e Vitória
-BOSS_INTRO_DURATION = 4.0       # Segundos totais das 4 fases de entrada
-BOSS_VICTORY_DURATION = 4.0     # Segundos da sequência de destruição/vitória
+BOSS_INTRO_DURATION = 4.0
+BOSS_VICTORY_DURATION = 4.0
 
-# Ataques de Detritos do Asteroid Boss
 BOSS_DEBRIS_RADIUS = 11
 BOSS_DEBRIS_SPEED_MIN = 185.0
 BOSS_DEBRIS_SPEED_MAX = 255.0
 MAX_ACTIVE_BOSS_DEBRIS = 18
 
-# Fase 1 (> 50% de vida)
 BOSS_PHASE1_ATTACK_INTERVAL = 2.1
 BOSS_PHASE1_DEBRIS_COUNT = 2
 
-# Fase 2 (<= 50% de vida)
 BOSS_PHASE2_ATTACK_INTERVAL = 1.3
 BOSS_PHASE2_DEBRIS_COUNT = 4
 
-# Recompensas Oficiais pela Derrota do Asteroid Boss
 BOSS_REWARD_POINTS = 500
 BOSS_REWARD_COINS = 100
 BOSS_REWARD_EVENT_KEY = "boss_defeated"

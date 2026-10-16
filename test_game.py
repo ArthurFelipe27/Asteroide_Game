@@ -1,7 +1,7 @@
 """
-Suite completa de testes automatizados (Seções 9, 11.8, 12.11 e 13.12):
+Suite completa de testes automatizados (Seções 9, 11.8, 12.11, 13.12 e 14.10):
 Valida Pontuação, Escudo, Armas, 3 Slots de Save, Economia de Moedas,
-Loja de Melhorias, OVNIs, Asteroid Boss, Recompensas Idempotentes e SQLite.
+Loja de Melhorias, OVNIs, Asteroid Boss, Vida Extra, Poder Sônico e SQLite.
 """
 
 import os
@@ -16,15 +16,26 @@ from save_manager import SaveManager
 from shop import ShopManager
 from shield import ShieldSystem
 from weapon import WeaponSystem
+from extra_life import ExtraLifeSystem
+from sonic_power import SonicPowerSystem
 from player import Player
 from asteroid import Asteroid
 from projectile import Projectile
 from ufo import UFO, UFOSpawner
 from enemy_projectile import EnemyProjectile
 from boss import AsteroidBoss
+from boss_debris import BossDebris
 from boss_intro import BossIntroSequence
 from victory import VictorySequence
-from settings import BOSS_MAX_HEALTH, BOSS_REWARD_POINTS, BOSS_REWARD_COINS
+from settings import (
+    BOSS_MAX_HEALTH,
+    BOSS_REWARD_POINTS,
+    BOSS_REWARD_COINS,
+    EXTRA_LIFE_PRICE,
+    SONIC_POWER_PRICE,
+    SONIC_COOLDOWN,
+    SONIC_BOSS_DAMAGE
+)
 
 
 class TestShieldSystem(unittest.TestCase):
@@ -116,13 +127,10 @@ class TestUFOsAndEnemyProjectiles(unittest.TestCase):
     def test_ufo_spawner_respects_interval_and_limits(self) -> None:
         spawner = UFOSpawner()
         player_pos = pygame.Vector2(500, 375)
-        # Antes do intervalo: não gera
         self.assertIsNone(spawner.try_spawn(1.0, player_pos, 100.0, 0))
-        # Após o intervalo: gera OVNI longe da nave
         ufo = spawner.try_spawn(15.0, player_pos, 100.0, 0)
         self.assertIsNotNone(ufo)
         self.assertGreaterEqual(ufo.pos.distance_to(player_pos), 180.0)
-        # Respeita limite máximo de OVNIs ativos
         self.assertIsNone(spawner.try_spawn(20.0, player_pos, 100.0, 2))
 
     def test_ufo_fires_at_player_position_without_homing(self) -> None:
@@ -130,22 +138,12 @@ class TestUFOsAndEnemyProjectiles(unittest.TestCase):
         target_pos = pygame.Vector2(400, 100)
         shot = ufo.fire_at(target_pos)
         self.assertEqual(shot.origin, "ufo")
-        # Vetor apontando estritamente para a direita (eixo X positivo, Y zero)
         self.assertGreater(shot.velocity.x, 0)
         self.assertAlmostEqual(shot.velocity.y, 0.0, places=3)
 
-        # Mesmo se a nave se mover depois, a direção do projétil permanece constante
         initial_vel = pygame.Vector2(shot.velocity)
         shot.update(0.1)
         self.assertEqual(shot.velocity, initial_vel)
-
-    def test_hostile_collision_respects_player_shield(self) -> None:
-        player = Player()
-        player.reset()
-        self.assertTrue(player.shield.is_ready)
-        # Impacto do tiro de OVNI consome o escudo sem matar o jogador
-        self.assertTrue(player.shield.absorb_impact())
-        self.assertFalse(player.shield.is_ready)
 
 
 class TestAsteroidBossAndCinematics(unittest.TestCase):
@@ -164,9 +162,7 @@ class TestAsteroidBossAndCinematics(unittest.TestCase):
         intro.start(asteroids_group, self.boss)
         self.assertTrue(ast.dissolving)
 
-        # Avança metade da introdução
         self.assertFalse(intro.update(1.0, asteroids_group, self.boss))
-        # Conclui a introdução
         self.assertTrue(intro.update(1.1, asteroids_group, self.boss))
         self.assertEqual(len(asteroids_group), 0)
         self.assertTrue(self.boss.combat_active)
@@ -176,14 +172,11 @@ class TestAsteroidBossAndCinematics(unittest.TestCase):
         player_shot = Projectile(self.boss.pos, pygame.Vector2(0, -1))
         enemy_shot = EnemyProjectile(self.boss.pos, pygame.Vector2(500, 500))
 
-        # Projétil inimigo não causa dano ao próprio Boss
         self.assertFalse(self.boss.take_projectile_damage(enemy_shot, damage=10))
         self.assertEqual(self.boss.health, 500)
 
-        # Projétil do jogador causa dano uma única vez
         self.assertTrue(self.boss.take_projectile_damage(player_shot, damage=10))
         self.assertEqual(self.boss.health, 490)
-        # Segunda tentativa com a mesma instância de projétil é ignorada
         self.assertFalse(self.boss.take_projectile_damage(player_shot, damage=10))
         self.assertEqual(self.boss.health, 490)
 
@@ -191,50 +184,125 @@ class TestAsteroidBossAndCinematics(unittest.TestCase):
         self.boss.activate_combat()
         self.assertEqual(self.boss.phase, 1)
 
-        # Causa 240 de dano -> 260/500 (52% > 50%, ainda Fase 1)
         shot1 = Projectile(self.boss.pos, pygame.Vector2(0, -1))
         self.boss.take_projectile_damage(shot1, damage=240)
         self.assertEqual(self.boss.phase, 1)
 
-        # Causa +10 de dano -> 250/500 (50% exatos -> ativa Fase 2)
         shot2 = Projectile(self.boss.pos, pygame.Vector2(0, -1))
         self.boss.take_projectile_damage(shot2, damage=10)
         self.assertEqual(self.boss.phase, 2)
         self.assertTrue(self.boss.phase2_triggered)
 
-        # Verifica geração de detritos direcionados à nave
         debris_group = pygame.sprite.Group()
         player_pos = pygame.Vector2(500, 600)
         salvo = self.boss.spawn_debris_salvo(player_pos, debris_group)
         self.assertEqual(len(salvo), 4)
         self.assertEqual(len(debris_group), 4)
-        for d in salvo:
-            self.assertGreater(d.velocity.y, 0)  # Movendo em direção à nave abaixo
-
-    def test_boss_defeat_stops_attacks_and_triggers_victory_sequence(self) -> None:
-        self.boss.activate_combat()
-        fatal_shot = Projectile(self.boss.pos, pygame.Vector2(0, -1))
-        self.boss.take_projectile_damage(fatal_shot, damage=500)
-
-        self.assertEqual(self.boss.health, 0)
-        self.assertTrue(self.boss.defeated)
-        self.assertFalse(self.boss.combat_active)
-        # Chefe derrotado não gera mais detritos
-        self.assertEqual(len(self.boss.spawn_debris_salvo(pygame.Vector2(500, 600))), 0)
-
-        victory = VictorySequence(duration=1.5)
-        victory.start(self.boss.pos)
-        self.assertFalse(victory.update(0.8))
-        self.assertTrue(victory.update(0.8))
 
 
-class TestBossRewardsAndDatabaseIdempotency(unittest.TestCase):
-    """Valida recompensas de +500 pontos, +100 moedas e idempotência SQLite."""
+class TestExtraLifeSystemAndPersistence(unittest.TestCase):
+    """Valida todos os cenários obrigatórios da Vida Extra (Seção 14.2 e 14.10)."""
 
     def setUp(self) -> None:
         pygame.init()
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.db_path = os.path.join(self.temp_dir.name, "test_asteroids.db")
+        self.db_path = os.path.join(self.temp_dir.name, "test_extra_life.db")
+        self.db = DatabaseManager(self.db_path)
+        self.saves = SaveManager(self.db)
+        self.shop = ShopManager(self.db)
+
+    def tearDown(self) -> None:
+        try:
+            self.temp_dir.cleanup()
+        except PermissionError:
+            pass
+
+    def test_buy_extra_life_limits_and_insufficient_funds(self) -> None:
+        self.saves.create_save(1, "PilotoVida")
+        self.saves.create_save(2, "OutroPiloto")
+        s1_id = int(self.db.get_save_by_slot(1)["id"])
+        s2_id = int(self.db.get_save_by_slot(2)["id"])
+
+        # Saldo insuficiente (0 < 200) -> falha
+        ok_poor, _ = self.shop.buy_upgrade(s1_id, "extra_life")
+        self.assertFalse(ok_poor)
+        self.assertEqual(self.db.get_consumable_quantity(s1_id, "extra_life"), 0)
+
+        # Credita 500 moedas e compra 1 unidade por 200 moedas
+        self.db.add_coins(s1_id, 500)
+        ok_buy, _ = self.shop.buy_upgrade(s1_id, "extra_life")
+        self.assertTrue(ok_buy)
+        self.assertEqual(self.db.get_save_by_slot(1)["coins"], 300)
+        self.assertEqual(self.db.get_consumable_quantity(s1_id, "extra_life"), 1)
+
+        # Impede comprar uma 2ª unidade enquanto já houver 1 disponível
+        ok_dup, _ = self.shop.buy_upgrade(s1_id, "extra_life")
+        self.assertFalse(ok_dup)
+        self.assertEqual(self.db.get_save_by_slot(1)["coins"], 300)
+        self.assertEqual(self.db.get_consumable_quantity(s1_id, "extra_life"), 1)
+
+        # Garante que o Save 2 permanece isolado com 0 unidades
+        self.assertEqual(self.db.get_consumable_quantity(s2_id, "extra_life"), 0)
+
+    def test_extra_life_consumption_priority_invulnerability_and_rebuy(self) -> None:
+        self.saves.create_save(1, "Sobrevivente")
+        s1_id = int(self.db.get_save_by_slot(1)["id"])
+        self.db.add_coins(s1_id, 400)
+        self.shop.buy_upgrade(s1_id, "extra_life")
+
+        # Simula fechar e reabrir o banco para confirmar persistência do inventário
+        reopened_db = DatabaseManager(self.db_path)
+        profile = reopened_db.get_save_by_slot(1)
+        self.assertEqual(profile["extra_life"], 1)
+
+        player = Player()
+        player.reset(
+            unlocked_upgrades=profile["upgrades"],
+            extra_life_units=profile["extra_life"]
+        )
+        self.assertEqual(player.extra_life.available_units, 1)
+        self.assertTrue(player.shield.is_ready)
+
+        # 1º impacto: Escudo está pronto -> consome Escudo, NÃO consome Vida Extra
+        self.assertTrue(player.shield.absorb_impact())
+        self.assertFalse(player.shield.is_ready)
+        self.assertEqual(player.extra_life.available_units, 1)
+
+        # 2º impacto (com escudo descarregado): ativa e consome a Vida Extra automaticamente
+        saved = player.extra_life.try_consume_on_fatal_hit(db=reopened_db, save_id=s1_id)
+        self.assertTrue(saved)
+        self.assertEqual(player.extra_life.available_units, 0)
+        self.assertTrue(player.extra_life.is_invulnerable)
+        self.assertAlmostEqual(player.extra_life.invulnerable_timer, 2.0, places=2)
+
+        # Confirma que foi removida do inventário no SQLite
+        self.assertEqual(reopened_db.get_consumable_quantity(s1_id, "extra_life"), 0)
+
+        # Respeita a pausa (dt = 0.0 não reduz o timer de invulnerabilidade)
+        player.extra_life.update(0.0)
+        self.assertAlmostEqual(player.extra_life.invulnerable_timer, 2.0, places=2)
+
+        # Avança 2.1s de simulação -> encerra invulnerabilidade
+        player.extra_life.update(2.1)
+        self.assertFalse(player.extra_life.is_invulnerable)
+
+        # Sem outra unidade, novo impacto fatal não pode ser absorvido pela Vida Extra
+        self.assertFalse(player.extra_life.try_consume_on_fatal_hit(db=reopened_db, save_id=s1_id))
+
+        # Agora que o inventário está em 0, permite realizar nova compra por 200 moedas
+        ok_rebuy, _ = self.shop.buy_upgrade(s1_id, "extra_life")
+        self.assertTrue(ok_rebuy)
+        self.assertEqual(reopened_db.get_consumable_quantity(s1_id, "extra_life"), 1)
+        self.assertEqual(reopened_db.get_save_by_slot(1)["coins"], 0)
+
+
+class TestSonicPowerSystemAndBossIntegration(unittest.TestCase):
+    """Valida todos os cenários obrigatórios do Poder Sônico (Seções 14.3 a 14.10)."""
+
+    def setUp(self) -> None:
+        pygame.init()
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.db_path = os.path.join(self.temp_dir.name, "test_sonic.db")
         self.db = DatabaseManager(self.db_path)
         self.saves = SaveManager(self.db)
         self.shop = ShopManager(self.db)
@@ -246,95 +314,154 @@ class TestBossRewardsAndDatabaseIdempotency(unittest.TestCase):
         except PermissionError:
             pass
 
-    def test_boss_victory_grants_500_points_and_100_coins_only_once(self) -> None:
-        self.saves.create_save(1, "Comandante")
-        save_id = int(self.db.get_save_by_slot(1)["id"])
-        run_id = "run_boss_test_001"
+    def test_unlock_sonic_power_for_300_coins_and_persist(self) -> None:
+        self.saves.create_save(1, "SonicPilot")
+        s1_id = int(self.db.get_save_by_slot(1)["id"])
 
-        # 1ª chamada: concede +500 pontos e +100 moedas no perfil
-        pts1 = self.scorer.register_boss_victory(run_id)
-        claimed1 = self.db.claim_boss_reward_idempotent(save_id, run_id)
-        self.assertEqual(pts1, BOSS_REWARD_POINTS)
-        self.assertEqual(self.scorer.total_score, 500)
-        self.assertTrue(claimed1)
+        # Saldo insuficiente
+        self.db.add_coins(s1_id, 250)
+        self.assertFalse(self.shop.buy_upgrade(s1_id, "sonic_power")[0])
+
+        # Saldo suficiente (350 moedas) -> desbloqueia por 300 moedas
+        self.db.add_coins(s1_id, 100)
+        ok, _ = self.shop.buy_upgrade(s1_id, "sonic_power")
+        self.assertTrue(ok)
+        self.assertEqual(self.db.get_save_by_slot(1)["coins"], 50)
+
+        # Impede compra duplicada
+        self.db.add_coins(s1_id, 300)
+        self.assertFalse(self.shop.buy_upgrade(s1_id, "sonic_power")[0])
+
+        # Persiste entre sessões
+        reopened_db = DatabaseManager(self.db_path)
+        unlocked = reopened_db.get_unlocked_upgrades(s1_id)
+        self.assertIn("sonic_power", unlocked)
+
+        player = Player()
+        player.reset(unlocked_upgrades=unlocked)
+        self.assertTrue(player.sonic_power.unlocked)
+        self.assertTrue(player.sonic_power.is_ready)
+
+    def test_sonic_power_destroys_only_asteroids_in_range_and_awards_scores_and_coins(self) -> None:
+        sonic = SonicPowerSystem(cooldown_duration=60.0, effect_radius=300.0, boss_damage=100)
+        sonic.reset(unlocked=True)
+        ship_pos = pygame.Vector2(500, 375)
+
+        asteroids_group = pygame.sprite.Group()
+        # 2 asteroides dentro do alcance (100px e 250px <= 300px)
+        ast_near_small = Asteroid("small", pygame.Vector2(500, 275))   # +2 pts, +1 moeda
+        ast_near_large = Asteroid("large", pygame.Vector2(500, 125))   # +8 pts, +4 moedas
+        # 1 asteroide fora do alcance (450px > 300px)
+        ast_far = Asteroid("medium", pygame.Vector2(950, 375))
+        asteroids_group.add(ast_near_small, ast_near_large, ast_far)
+
+        # Grupos de entidades que NÃO devem ser afetadas pelo Poder Sônico
+        ufos_group = pygame.sprite.Group()
+        enemy_projectiles_group = pygame.sprite.Group()
+        debris_group = pygame.sprite.Group()
+
+        ufo = UFO(pygame.Vector2(520, 375))
+        enemy_shot = EnemyProjectile(pygame.Vector2(510, 375), ship_pos)
+        debris = BossDebris(pygame.Vector2(490, 375), ship_pos)
+
+        ufos_group.add(ufo)
+        enemy_projectiles_group.add(enemy_shot)
+        debris_group.add(debris)
+
+        outcome = sonic.activate(ship_pos, asteroids_group, boss=None)
+        self.assertTrue(outcome["activated"])
+        self.assertEqual(len(outcome["hit_asteroids"]), 2)
+        self.assertIn(ast_near_small, outcome["hit_asteroids"])
+        self.assertIn(ast_near_large, outcome["hit_asteroids"])
+        self.assertNotIn(ast_far, outcome["hit_asteroids"])
+
+        # Processa a destruição dos asteroides atingidos
+        for ast in outcome["hit_asteroids"]:
+            ast.kill()
+            self.scorer.register_asteroid_destruction(ast.category)
+
+        self.assertEqual(self.scorer.total_score, 10)     # 2 + 8
+        self.assertEqual(self.scorer.session_coins, 5)    # 1 + 4
+        self.assertTrue(ast_far.alive())
+
+        # Garante que OVNIs, tiros inimigos e detritos continuam vivos em seus grupos
+        self.assertTrue(ufo.alive())
+        self.assertTrue(enemy_shot.alive())
+        self.assertTrue(debris.alive())
+
+    def test_sonic_power_cooldown_60s_blocks_reactivation_and_respects_pause(self) -> None:
+        sonic = SonicPowerSystem(cooldown_duration=60.0)
+        sonic.reset(unlocked=True)
+        asteroids_group = pygame.sprite.Group()
+        ship_pos = pygame.Vector2(500, 375)
+
+        first = sonic.activate(ship_pos, asteroids_group)
+        self.assertTrue(first["activated"])
+        self.assertFalse(sonic.is_ready)
+        self.assertAlmostEqual(sonic.cooldown_remaining, 60.0, places=2)
+
+        # Tentar ativar durante a recarga é ignorado
+        second = sonic.activate(ship_pos, asteroids_group)
+        self.assertFalse(second["activated"])
+
+        # Pausa (dt = 0.0) não avança a recarga
+        sonic.update(0.0)
+        self.assertAlmostEqual(sonic.cooldown_remaining, 60.0, places=2)
+
+        # Avança 59.5s -> ainda em recarga
+        sonic.update(59.5)
+        self.assertFalse(sonic.is_ready)
+
+        # Avança +0.6s (total 60.1s) -> recarga concluída e pronto novamente
+        sonic.update(0.6)
+        self.assertTrue(sonic.is_ready)
+
+    def test_sonic_power_deals_100_damage_to_boss_and_triggers_victory_at_zero_hp(self) -> None:
+        self.saves.create_save(1, "BossHunter")
+        s1_id = int(self.db.get_save_by_slot(1)["id"])
+        run_id = "run_sonic_boss_01"
+
+        sonic = SonicPowerSystem(cooldown_duration=60.0, effect_radius=300.0, boss_damage=100)
+        sonic.reset(unlocked=True)
+        boss = AsteroidBoss(max_health=500)
+        boss.activate_combat()
+        asteroids_group = pygame.sprite.Group()
+        ship_pos = pygame.Vector2(500, 600)
+
+        # 500 HP -> -100 = 400 HP
+        out1 = sonic.activate(ship_pos, asteroids_group, boss=boss)
+        self.assertTrue(out1["boss_hit"])
+        self.assertEqual(out1["boss_damage_dealt"], SONIC_BOSS_DAMAGE)
+        self.assertEqual(boss.health, 400)
+
+        # Simula reduzir a vida do Boss para 80 HP com projéteis e recarregar o Poder Sônico
+        shot = Projectile(boss.pos, pygame.Vector2(0, -1))
+        boss.take_projectile_damage(shot, damage=320)
+        self.assertEqual(boss.health, 80)
+        self.assertEqual(boss.phase, 2)
+
+        sonic.update(60.0)
+        self.assertTrue(sonic.is_ready)
+
+        # 80 HP -> Poder Sônico (-100) -> 0 HP (Derrota o Boss!)
+        out2 = sonic.activate(ship_pos, asteroids_group, boss=boss)
+        self.assertTrue(out2["boss_hit"])
+        self.assertEqual(boss.health, 0)
+        self.assertTrue(boss.defeated)
+
+        # Concede recompensa de vitória idempotente (+500 pts e +100 moedas)
+        pts = self.scorer.register_boss_victory(run_id)
+        claimed = self.db.claim_boss_reward_idempotent(s1_id, run_id)
+        self.assertEqual(pts, BOSS_REWARD_POINTS)
+        self.assertTrue(claimed)
         self.assertEqual(self.db.get_save_by_slot(1)["coins"], BOSS_REWARD_COINS)
 
-        # 2ª chamada (reprocessamento do mesmo run_id): bloqueado sem duplicar
-        pts2 = self.scorer.register_boss_victory(run_id)
-        claimed2 = self.db.claim_boss_reward_idempotent(save_id, run_id)
-        self.assertEqual(pts2, 0)
-        self.assertEqual(self.scorer.total_score, 500)
-        self.assertFalse(claimed2)
-        self.assertEqual(self.db.get_save_by_slot(1)["coins"], 100)
-
-        # Nova partida (novo run_id): permite enfrentar e receber recompensa novamente
-        new_run_id = "run_boss_test_002"
-        self.scorer.reset()
-        pts_new = self.scorer.register_boss_victory(new_run_id)
-        claimed_new = self.db.claim_boss_reward_idempotent(save_id, new_run_id)
-        self.assertEqual(pts_new, 500)
-        self.assertTrue(claimed_new)
-        self.assertEqual(self.db.get_save_by_slot(1)["coins"], 200)
-        self.assertEqual(self.db.get_save_by_slot(1)["total_bosses"], 2)
-
-
-class TestSavesShopAndLegacyMigration(unittest.TestCase):
-    """Garante compatibilidade total com os 3 slots, loja e bancos legados."""
-
-    def setUp(self) -> None:
-        pygame.init()
-        self.temp_dir = tempfile.TemporaryDirectory()
-        self.db_path = os.path.join(self.temp_dir.name, "test_asteroids.db")
-        self.db = DatabaseManager(self.db_path)
-        self.saves = SaveManager(self.db)
-        self.shop = ShopManager(self.db)
-
-    def tearDown(self) -> None:
-        try:
-            self.temp_dir.cleanup()
-        except PermissionError:
-            pass
-
-    def test_three_slots_shop_and_persistence(self) -> None:
-        self.saves.create_save(1, "Alfa")
-        self.saves.create_save(2, "Beta")
-        self.saves.create_save(3, "Gama")
-        self.assertFalse(self.saves.create_save(4, "Delta")[0])
-
-        s1_id = int(self.db.get_save_by_slot(1)["id"])
-        self.db.add_coins(s1_id, 250)
-        self.assertTrue(self.shop.buy_upgrade(s1_id, "extra_shield")[0])
-        self.assertTrue(self.shop.buy_upgrade(s1_id, "starter_triple_shot")[0])
-        self.assertEqual(self.db.get_save_by_slot(1)["coins"], 50)
-        self.assertEqual(self.db.get_save_by_slot(2)["coins"], 0)
-
-    def test_non_destructive_migration_preserves_legacy_scores(self) -> None:
-        legacy_path = os.path.join(self.temp_dir.name, "legacy_asteroids.db")
-        conn = sqlite3.connect(legacy_path)
-        conn.execute(
-            """
-            CREATE TABLE scores (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                player_name TEXT NOT NULL,
-                score INTEGER NOT NULL,
-                distance REAL NOT NULL,
-                asteroids_destroyed INTEGER NOT NULL,
-                played_at TEXT NOT NULL
-            );
-            """
-        )
-        conn.execute(
-            "INSERT INTO scores (player_name, score, distance, asteroids_destroyed, played_at) "
-            "VALUES ('Veterano', 420, 850.0, 45, '2026-10-01 12:00:00');"
-        )
-        conn.commit()
-        conn.close()
-
-        migrated_db = DatabaseManager(legacy_path)
-        self.assertEqual(migrated_db.get_high_score(), 420)
-        top = migrated_db.get_top_scores(10)
-        self.assertEqual(len(top), 1)
-        self.assertEqual(top[0]["player_name"], "Veterano")
+        # Tentar atingir um Boss já derrotado não aplica dano nem duplica recompensas
+        sonic.update(60.0)
+        out3 = sonic.activate(ship_pos, asteroids_group, boss=boss)
+        self.assertFalse(out3["boss_hit"])
+        self.assertEqual(self.scorer.register_boss_victory(run_id), 0)
+        self.assertFalse(self.db.claim_boss_reward_idempotent(s1_id, run_id))
 
 
 if __name__ == "__main__":

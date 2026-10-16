@@ -1,7 +1,8 @@
 """
 Módulo responsável pela persistência de dados em SQLite.
-Gerencia perfis (save_slots), melhorias (upgrades), eventos idempotentes de
-recompensa (reward_events) e histórico completo de partidas (scores).
+Gerencia perfis (save_slots), melhorias permanentes (upgrades),
+inventário de consumíveis (consumables), eventos idempotentes de recompensa
+(reward_events) e histórico completo de partidas (scores).
 """
 
 import sqlite3
@@ -12,7 +13,9 @@ from settings import (
     MAX_SAVE_SLOTS,
     INITIAL_PROFILE_COINS,
     BOSS_REWARD_COINS,
-    BOSS_REWARD_EVENT_KEY
+    BOSS_REWARD_EVENT_KEY,
+    EXTRA_LIFE_KEY,
+    EXTRA_LIFE_MAX_UNITS
 )
 
 
@@ -51,6 +54,18 @@ class DatabaseManager:
             upgrade_key TEXT NOT NULL,
             purchased_at TEXT NOT NULL,
             UNIQUE(save_id, upgrade_key),
+            FOREIGN KEY (save_id) REFERENCES save_slots(id) ON DELETE CASCADE
+        );
+        """
+
+        create_consumables_sql = """
+        CREATE TABLE IF NOT EXISTS consumables (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            save_id INTEGER NOT NULL,
+            item_key TEXT NOT NULL,
+            quantity INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0 AND quantity <= 1),
+            updated_at TEXT NOT NULL,
+            UNIQUE(save_id, item_key),
             FOREIGN KEY (save_id) REFERENCES save_slots(id) ON DELETE CASCADE
         );
         """
@@ -96,6 +111,7 @@ class DatabaseManager:
             cursor = conn.cursor()
             cursor.execute(create_saves_sql)
             cursor.execute(create_upgrades_sql)
+            cursor.execute(create_consumables_sql)
             cursor.execute(create_reward_events_sql)
             cursor.execute(create_scores_sql)
 
@@ -187,10 +203,18 @@ class DatabaseManager:
 
             profile = dict(row)
             cursor.execute(
-                "SELECT upgrade_key FROM upgrades WHERE save_id = ?;",
+                "SELECT upgrade_key FROM upgrades WHERE save_id = ? ORDER BY id ASC;",
                 (profile["id"],)
             )
             profile["upgrades"] = [r["upgrade_key"] for r in cursor.fetchall()]
+
+            cursor.execute(
+                "SELECT item_key, quantity FROM consumables WHERE save_id = ?;",
+                (profile["id"],)
+            )
+            consumables_map = {r["item_key"]: int(r["quantity"]) for r in cursor.fetchall()}
+            profile["consumables"] = consumables_map
+            profile["extra_life"] = consumables_map.get(EXTRA_LIFE_KEY, 0)
             return profile
         except sqlite3.Error as err:
             print(f"[ERRO SQLite] Falha ao buscar slot {slot_number}: {err}")
@@ -233,6 +257,7 @@ class DatabaseManager:
 
             save_id = int(row["id"])
             cursor.execute("DELETE FROM reward_events WHERE save_id = ?;", (save_id,))
+            cursor.execute("DELETE FROM consumables WHERE save_id = ?;", (save_id,))
             cursor.execute("DELETE FROM scores WHERE save_id = ?;", (save_id,))
             cursor.execute("DELETE FROM upgrades WHERE save_id = ?;", (save_id,))
             cursor.execute("DELETE FROM save_slots WHERE id = ?;", (save_id,))
@@ -248,7 +273,7 @@ class DatabaseManager:
                 conn.close()
 
     # =========================================================================
-    # OPERAÇÕES DE MOEDAS, LOJA E RECOMPENSA IDEMPOTENTE DO CHEFE
+    # OPERAÇÕES DE MOEDAS, LOJA, CONSUMÍVEIS E RECOMPENSA DO CHEFE
     # =========================================================================
 
     def claim_boss_reward_idempotent(
@@ -261,7 +286,6 @@ class DatabaseManager:
         """
         Registra o evento de derrota do Asteroid Boss e credita +100 moedas
         ao save ativo na mesma transação SQLite.
-        Se (run_id, event_key) já existir, aborta sem duplicar recompensas.
         """
         if not run_id:
             return False
@@ -336,6 +360,7 @@ class DatabaseManager:
                 conn.close()
 
     def purchase_upgrade(self, save_id: int, upgrade_key: str, price: int) -> Tuple[bool, str]:
+        """Realiza a compra atômica de uma melhoria permanente na loja."""
         if price < 0:
             return False, "Preço inválido."
 
@@ -375,11 +400,151 @@ class DatabaseManager:
                 (int(save_id), upgrade_key, now_str)
             )
             conn.commit()
-            return True, "Melhoria adquirida com sucesso!"
+            return True, "Melhoria permanente desbloqueada com sucesso!"
         except sqlite3.Error as err:
             if conn:
                 conn.rollback()
             return False, f"Erro de banco de dados na transação: {err}"
+        finally:
+            if conn:
+                conn.close()
+
+    def purchase_consumable(
+        self,
+        save_id: int,
+        item_key: str,
+        price: int,
+        max_quantity: int = EXTRA_LIFE_MAX_UNITS
+    ) -> Tuple[bool, str]:
+        """
+        Realiza a compra atômica de um item consumível (ex: Vida Extra):
+        - Verifica o saldo do perfil
+        - Verifica se a quantidade atual já atingiu o limite máximo (1 unidade)
+        - Desconta o valor e atualiza o inventário na mesma transação SQLite
+        """
+        if price < 0 or max_quantity < 1:
+            return False, "Parâmetros de compra inválidos."
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE;")
+
+            cursor.execute("SELECT coins FROM save_slots WHERE id = ?;", (int(save_id),))
+            row = cursor.fetchone()
+            if not row:
+                conn.rollback()
+                return False, "Perfil de salvamento não encontrado."
+
+            current_coins = int(row["coins"])
+
+            cursor.execute(
+                "SELECT quantity FROM consumables WHERE save_id = ? AND item_key = ?;",
+                (int(save_id), item_key)
+            )
+            c_row = cursor.fetchone()
+            current_qty = int(c_row["quantity"]) if c_row else 0
+
+            if current_qty >= max_quantity:
+                conn.rollback()
+                return False, "Você já possui uma Vida Extra disponível no inventário!"
+
+            if current_coins < price:
+                conn.rollback()
+                return False, f"Saldo insuficiente! Necessário: {price} moedas."
+
+            cursor.execute(
+                "UPDATE save_slots SET coins = coins - ?, updated_at = ? WHERE id = ?;",
+                (int(price), now_str, int(save_id))
+            )
+
+            if c_row:
+                cursor.execute(
+                    """
+                    UPDATE consumables
+                    SET quantity = quantity + 1, updated_at = ?
+                    WHERE save_id = ? AND item_key = ?;
+                    """,
+                    (now_str, int(save_id), item_key)
+                )
+            else:
+                cursor.execute(
+                    """
+                    INSERT INTO consumables (save_id, item_key, quantity, updated_at)
+                    VALUES (?, ?, 1, ?);
+                    """,
+                    (int(save_id), item_key, now_str)
+                )
+
+            conn.commit()
+            return True, "Vida Extra adquirida e armazenada no inventário!"
+        except sqlite3.Error as err:
+            if conn:
+                conn.rollback()
+            return False, f"Erro de banco de dados na transação: {err}"
+        finally:
+            if conn:
+                conn.close()
+
+    def consume_item(self, save_id: int, item_key: str = EXTRA_LIFE_KEY) -> bool:
+        """
+        Consome atomicamente 1 unidade de um item do inventário do save ativo.
+        Retorna True se havia 1 unidade e ela foi removida, ou False caso contrário.
+        """
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE;")
+
+            cursor.execute(
+                "SELECT quantity FROM consumables WHERE save_id = ? AND item_key = ?;",
+                (int(save_id), item_key)
+            )
+            row = cursor.fetchone()
+            if not row or int(row["quantity"]) <= 0:
+                conn.rollback()
+                return False
+
+            cursor.execute(
+                """
+                UPDATE consumables
+                SET quantity = quantity - 1, updated_at = ?
+                WHERE save_id = ? AND item_key = ?;
+                """,
+                (now_str, int(save_id), item_key)
+            )
+            cursor.execute(
+                "UPDATE save_slots SET updated_at = ? WHERE id = ?;",
+                (now_str, int(save_id))
+            )
+            conn.commit()
+            return True
+        except sqlite3.Error:
+            if conn:
+                conn.rollback()
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    def get_consumable_quantity(self, save_id: int, item_key: str = EXTRA_LIFE_KEY) -> int:
+        """Retorna a quantidade disponível de um consumível específico no perfil."""
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT quantity FROM consumables WHERE save_id = ? AND item_key = ?;",
+                (int(save_id), item_key)
+            )
+            row = cursor.fetchone()
+            return int(row["quantity"]) if row else 0
+        except sqlite3.Error:
+            return 0
         finally:
             if conn:
                 conn.close()
@@ -417,9 +582,6 @@ class DatabaseManager:
         run_id: Optional[str] = None,
         total_match_coins_recorded: Optional[int] = None
     ) -> bool:
-        """
-        Registra o resultado completo da partida e credita as moedas pendentes da sessão.
-        """
         clean_name = (player_name or "").strip()[:20] or "Piloto"
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         pending_coins = max(0, int(coins_earned))

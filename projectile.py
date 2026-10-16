@@ -1,5 +1,6 @@
 """
-Módulo da entidade Projectile (Projéteis disparados pela nave).
+Módulo da entidade Projectile (Projéteis disparados pela nave do jogador).
+Possui identificação explícita de origem ('player').
 """
 
 import pygame
@@ -15,14 +16,16 @@ from settings import (
 
 
 class Projectile(pygame.sprite.Sprite):
-    """Representa um disparo energético em movimento retilíneo."""
+    """Representa um disparo energético originado pela nave do jogador."""
 
     def __init__(self, position: pygame.Vector2, direction: pygame.Vector2) -> None:
         super().__init__()
+        self.origin = "player"
         self.pos = pygame.Vector2(position)
         self.radius = PROJECTILE_RADIUS
         self.lifetime = PROJECTILE_LIFETIME
         self.age = 0.0
+        self.has_hit = False
 
         if direction.length_squared() > 0:
             self.velocity = direction.normalize() * PROJECTILE_SPEED

@@ -1,24 +1,29 @@
 """
 Módulo responsável pela persistência de dados em SQLite.
-Gerencia perfis (save_slots), melhorias permanentes (upgrades),
-histórico de partidas (scores), migrações não-destrutivas e transações atômicas.
+Gerencia perfis (save_slots), melhorias (upgrades), eventos idempotentes de
+recompensa (reward_events) e histórico completo de partidas (scores).
 """
 
 import sqlite3
 from datetime import datetime
 from typing import List, Dict, Any, Optional, Tuple
-from settings import DB_PATH, MAX_SAVE_SLOTS, INITIAL_PROFILE_COINS
+from settings import (
+    DB_PATH,
+    MAX_SAVE_SLOTS,
+    INITIAL_PROFILE_COINS,
+    BOSS_REWARD_COINS,
+    BOSS_REWARD_EVENT_KEY
+)
 
 
 class DatabaseManager:
-    """Gerencia conexões, migrações e transações SQLite com segurança."""
+    """Gerencia conexões, migrações não-destrutivas e transações SQLite."""
 
     def __init__(self, db_path: str = DB_PATH) -> None:
         self.db_path = db_path
         self.initialize_database()
 
     def _get_connection(self) -> sqlite3.Connection:
-        """Cria conexão com suporte a Row e ativa chaves estrangeiras."""
         conn = sqlite3.connect(self.db_path, timeout=10.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
@@ -26,8 +31,7 @@ class DatabaseManager:
 
     def initialize_database(self) -> bool:
         """
-        Cria as tabelas necessárias e executa migração não-destrutiva
-        em bancos de versões anteriores.
+        Cria tabelas e aplica migrações não-destrutivas preservando dados existentes.
         """
         create_saves_sql = """
         CREATE TABLE IF NOT EXISTS save_slots (
@@ -51,14 +55,31 @@ class DatabaseManager:
         );
         """
 
+        create_reward_events_sql = """
+        CREATE TABLE IF NOT EXISTS reward_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            save_id INTEGER DEFAULT NULL,
+            run_id TEXT NOT NULL,
+            event_key TEXT NOT NULL,
+            amount INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            UNIQUE(run_id, event_key),
+            FOREIGN KEY (save_id) REFERENCES save_slots(id) ON DELETE CASCADE
+        );
+        """
+
         create_scores_sql = """
         CREATE TABLE IF NOT EXISTS scores (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id TEXT DEFAULT NULL,
             save_id INTEGER DEFAULT NULL,
             player_name TEXT NOT NULL DEFAULT 'Piloto',
             score INTEGER NOT NULL DEFAULT 0,
             distance REAL NOT NULL DEFAULT 0.0,
             asteroids_destroyed INTEGER NOT NULL DEFAULT 0,
+            ufos_destroyed INTEGER NOT NULL DEFAULT 0,
+            bosses_defeated INTEGER NOT NULL DEFAULT 0,
+            coins_earned INTEGER NOT NULL DEFAULT 0,
             played_at TEXT NOT NULL,
             FOREIGN KEY (save_id) REFERENCES save_slots(id) ON DELETE CASCADE
         );
@@ -75,16 +96,23 @@ class DatabaseManager:
             cursor = conn.cursor()
             cursor.execute(create_saves_sql)
             cursor.execute(create_upgrades_sql)
+            cursor.execute(create_reward_events_sql)
             cursor.execute(create_scores_sql)
 
-            # Migração não-destrutiva: verifica se a tabela 'scores' antiga já tem 'save_id'
+            # Migrações não-destrutivas na tabela 'scores' para bancos de versões anteriores
             cursor.execute("PRAGMA table_info(scores);")
-            columns = [row["name"] for row in cursor.fetchall()]
-            if "save_id" not in columns:
-                cursor.execute(
-                    "ALTER TABLE scores ADD COLUMN save_id INTEGER DEFAULT NULL "
-                    "REFERENCES save_slots(id) ON DELETE CASCADE;"
-                )
+            existing_cols = {row["name"] for row in cursor.fetchall()}
+
+            migrations = [
+                ("save_id", "INTEGER DEFAULT NULL REFERENCES save_slots(id) ON DELETE CASCADE"),
+                ("run_id", "TEXT DEFAULT NULL"),
+                ("ufos_destroyed", "INTEGER NOT NULL DEFAULT 0"),
+                ("bosses_defeated", "INTEGER NOT NULL DEFAULT 0"),
+                ("coins_earned", "INTEGER NOT NULL DEFAULT 0")
+            ]
+            for col_name, col_def in migrations:
+                if col_name not in existing_cols:
+                    cursor.execute(f"ALTER TABLE scores ADD COLUMN {col_name} {col_def};")
 
             cursor.execute(create_index_sql)
             conn.commit()
@@ -101,17 +129,10 @@ class DatabaseManager:
     # =========================================================================
 
     def create_save_slot(self, slot_number: int, player_name: str) -> Optional[int]:
-        """
-        Cria um novo perfil em um slot vazio (1 a 3).
-        Retorna o ID do save criado ou None se o slot for inválido/ocupado.
-        """
         if not (1 <= slot_number <= MAX_SAVE_SLOTS):
             return None
 
-        clean_name = (player_name or "").strip()[:18]
-        if not clean_name:
-            clean_name = f"Piloto {slot_number}"
-
+        clean_name = (player_name or "").strip()[:18] or f"Piloto {slot_number}"
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         insert_sql = """
         INSERT INTO save_slots (slot_number, player_name, coins, created_at, updated_at)
@@ -134,7 +155,6 @@ class DatabaseManager:
                 conn.close()
 
     def get_save_by_slot(self, slot_number: int) -> Optional[Dict[str, Any]]:
-        """Recupera os dados completos e estatísticas agregadas de um slot (1 a 3)."""
         query_sql = """
         SELECT
             s.id,
@@ -147,6 +167,11 @@ class DatabaseManager:
             COALESCE((SELECT MAX(sc.distance) FROM scores sc WHERE sc.save_id = s.id), 0.0) AS max_distance,
             COALESCE((SELECT COUNT(sc.id) FROM scores sc WHERE sc.save_id = s.id), 0) AS total_matches,
             COALESCE((SELECT SUM(sc.asteroids_destroyed) FROM scores sc WHERE sc.save_id = s.id), 0) AS total_asteroids,
+            COALESCE((SELECT SUM(sc.ufos_destroyed) FROM scores sc WHERE sc.save_id = s.id), 0) AS total_ufos,
+            COALESCE(
+                (SELECT COUNT(re.id) FROM reward_events re WHERE re.save_id = s.id AND re.event_key = 'boss_defeated'),
+                0
+            ) AS total_bosses,
             COALESCE((SELECT COUNT(u.id) FROM upgrades u WHERE u.save_id = s.id), 0) AS upgrades_count
         FROM save_slots s
         WHERE s.slot_number = ?;
@@ -175,7 +200,6 @@ class DatabaseManager:
                 conn.close()
 
     def get_save_by_id(self, save_id: int) -> Optional[Dict[str, Any]]:
-        """Recupera os dados do perfil pelo ID primário."""
         conn = None
         try:
             conn = self._get_connection()
@@ -193,14 +217,9 @@ class DatabaseManager:
         return self.get_save_by_slot(slot_num)
 
     def get_all_slots_overview(self) -> List[Optional[Dict[str, Any]]]:
-        """Retorna uma lista de 3 posições representando os Slots 1, 2 e 3."""
         return [self.get_save_by_slot(slot) for slot in range(1, MAX_SAVE_SLOTS + 1)]
 
     def delete_save_slot(self, slot_number: int) -> bool:
-        """
-        Exclui permanentemente o perfil do slot informado e todo seu histórico
-        de melhorias e partidas (via ON DELETE CASCADE + limpeza explícita).
-        """
         conn = None
         try:
             conn = self._get_connection()
@@ -213,6 +232,7 @@ class DatabaseManager:
                 return False
 
             save_id = int(row["id"])
+            cursor.execute("DELETE FROM reward_events WHERE save_id = ?;", (save_id,))
             cursor.execute("DELETE FROM scores WHERE save_id = ?;", (save_id,))
             cursor.execute("DELETE FROM upgrades WHERE save_id = ?;", (save_id,))
             cursor.execute("DELETE FROM save_slots WHERE id = ?;", (save_id,))
@@ -228,11 +248,65 @@ class DatabaseManager:
                 conn.close()
 
     # =========================================================================
-    # OPERAÇÕES DE MOEDAS E LOJA (TRANSAÇÕES ATÔMICAS)
+    # OPERAÇÕES DE MOEDAS, LOJA E RECOMPENSA IDEMPOTENTE DO CHEFE
     # =========================================================================
 
+    def claim_boss_reward_idempotent(
+        self,
+        save_id: Optional[int],
+        run_id: str,
+        coin_amount: int = BOSS_REWARD_COINS,
+        event_key: str = BOSS_REWARD_EVENT_KEY
+    ) -> bool:
+        """
+        Registra o evento de derrota do Asteroid Boss e credita +100 moedas
+        ao save ativo na mesma transação SQLite.
+        Se (run_id, event_key) já existir, aborta sem duplicar recompensas.
+        """
+        if not run_id:
+            return False
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        safe_amount = max(0, int(coin_amount))
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE;")
+
+            cursor.execute(
+                "SELECT 1 FROM reward_events WHERE run_id = ? AND event_key = ?;",
+                (run_id, event_key)
+            )
+            if cursor.fetchone():
+                conn.rollback()
+                return False
+
+            cursor.execute(
+                """
+                INSERT INTO reward_events (save_id, run_id, event_key, amount, created_at)
+                VALUES (?, ?, ?, ?, ?);
+                """,
+                (save_id, run_id, event_key, safe_amount, now_str)
+            )
+
+            if save_id is not None and safe_amount > 0:
+                cursor.execute(
+                    "UPDATE save_slots SET coins = coins + ?, updated_at = ? WHERE id = ?;",
+                    (safe_amount, now_str, int(save_id))
+                )
+
+            conn.commit()
+            return True
+        except sqlite3.Error:
+            if conn:
+                conn.rollback()
+            return False
+        finally:
+            if conn:
+                conn.close()
+
     def add_coins(self, save_id: int, amount: int) -> bool:
-        """Adiciona moedas ao saldo persistente de um perfil de forma atômica."""
         if amount < 0:
             return False
         if amount == 0:
@@ -253,23 +327,15 @@ class DatabaseManager:
                 return False
             conn.commit()
             return True
-        except sqlite3.Error as err:
+        except sqlite3.Error:
             if conn:
                 conn.rollback()
-            print(f"[ERRO SQLite] Falha ao creditar moedas: {err}")
             return False
         finally:
             if conn:
                 conn.close()
 
     def purchase_upgrade(self, save_id: int, upgrade_key: str, price: int) -> Tuple[bool, str]:
-        """
-        Realiza a compra atômica de uma melhoria na loja:
-        - Verifica existência do save
-        - Impede compra duplicada
-        - Verifica saldo suficiente (nunca permite saldo negativo)
-        - Desconta o valor e grava em 'upgrades' na mesma transação
-        """
         if price < 0:
             return False, "Preço inválido."
 
@@ -319,7 +385,6 @@ class DatabaseManager:
                 conn.close()
 
     def get_unlocked_upgrades(self, save_id: int) -> List[str]:
-        """Retorna a lista de chaves de melhorias desbloqueadas pelo perfil."""
         conn = None
         try:
             conn = self._get_connection()
@@ -346,15 +411,23 @@ class DatabaseManager:
         score: int,
         distance: float,
         asteroids_destroyed: int,
-        coins_earned: int = 0
+        coins_earned: int = 0,
+        ufos_destroyed: int = 0,
+        bosses_defeated: int = 0,
+        run_id: Optional[str] = None,
+        total_match_coins_recorded: Optional[int] = None
     ) -> bool:
         """
-        Registra o resultado da partida e credita as moedas ganhas na sessão
-        dentro de uma única transação atômica.
+        Registra o resultado completo da partida e credita as moedas pendentes da sessão.
         """
         clean_name = (player_name or "").strip()[:20] or "Piloto"
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        safe_coins = max(0, int(coins_earned))
+        pending_coins = max(0, int(coins_earned))
+        historical_coins = (
+            max(0, int(total_match_coins_recorded))
+            if total_match_coins_recorded is not None
+            else pending_coins
+        )
 
         conn = None
         try:
@@ -362,23 +435,31 @@ class DatabaseManager:
             cursor = conn.cursor()
             cursor.execute("BEGIN IMMEDIATE;")
 
-            if save_id is not None:
+            if save_id is not None and pending_coins > 0:
                 cursor.execute(
                     "UPDATE save_slots SET coins = coins + ?, updated_at = ? WHERE id = ?;",
-                    (safe_coins, now_str, int(save_id))
+                    (pending_coins, now_str, int(save_id))
                 )
 
             cursor.execute(
                 """
-                INSERT INTO scores (save_id, player_name, score, distance, asteroids_destroyed, played_at)
-                VALUES (?, ?, ?, ?, ?, ?);
+                INSERT INTO scores (
+                    run_id, save_id, player_name, score, distance,
+                    asteroids_destroyed, ufos_destroyed, bosses_defeated,
+                    coins_earned, played_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
+                    run_id,
                     save_id,
                     clean_name,
                     int(score),
                     round(float(distance), 2),
                     int(asteroids_destroyed),
+                    int(ufos_destroyed),
+                    int(bosses_defeated),
+                    historical_coins,
                     now_str
                 )
             )
@@ -401,7 +482,6 @@ class DatabaseManager:
         asteroids_destroyed: int,
         save_id: Optional[int] = None
     ) -> bool:
-        """Mantém compatibilidade retroativa direta com chamadas legadas."""
         return self.record_match_result(
             save_id=save_id,
             player_name=player_name,
@@ -412,7 +492,6 @@ class DatabaseManager:
         )
 
     def get_high_score(self, save_id: Optional[int] = None) -> int:
-        """Retorna a maior pontuação geral ou específica de um perfil."""
         conn = None
         try:
             conn = self._get_connection()
@@ -437,7 +516,6 @@ class DatabaseManager:
     def get_top_scores(
         self, limit: int = 10, save_id: Optional[int] = None
     ) -> List[Dict[str, Any]]:
-        """Retorna o Top 10 global ou filtrado por perfil."""
         conn = None
         try:
             conn = self._get_connection()
@@ -445,7 +523,9 @@ class DatabaseManager:
             if save_id is not None:
                 cursor.execute(
                     """
-                    SELECT id, save_id, player_name, score, distance, asteroids_destroyed, played_at
+                    SELECT id, run_id, save_id, player_name, score, distance,
+                           asteroids_destroyed, ufos_destroyed, bosses_defeated,
+                           coins_earned, played_at
                     FROM scores
                     WHERE save_id = ?
                     ORDER BY score DESC, distance DESC, played_at ASC
@@ -456,7 +536,9 @@ class DatabaseManager:
             else:
                 cursor.execute(
                     """
-                    SELECT id, save_id, player_name, score, distance, asteroids_destroyed, played_at
+                    SELECT id, run_id, save_id, player_name, score, distance,
+                           asteroids_destroyed, ufos_destroyed, bosses_defeated,
+                           coins_earned, played_at
                     FROM scores
                     ORDER BY score DESC, distance DESC, played_at ASC
                     LIMIT ?;

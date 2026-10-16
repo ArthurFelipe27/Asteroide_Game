@@ -1,7 +1,7 @@
 """
 Módulo de configurações globais e constantes do jogo Asteroids.
 Centraliza parâmetros de tela, física, pontuação, escudo, power-ups,
-economia de moedas, slots de salvamento e catálogo da loja.
+economia de moedas, slots de salvamento, loja, OVNIs e Asteroid Boss.
 """
 
 import os
@@ -15,7 +15,7 @@ DB_PATH = os.path.join(BASE_DIR, "asteroids.db")
 SCREEN_WIDTH = 1000
 SCREEN_HEIGHT = 750
 FPS = 60
-TITLE = "Asteroids 2D - Survival, Upgrades & Highscores"
+TITLE = "Asteroids 2D - UFOs & Asteroid Boss Edition"
 
 # Paleta de Cores (R, G, B)
 COLOR_BG = (10, 12, 22)
@@ -27,6 +27,7 @@ COLOR_YELLOW = (255, 215, 0)
 COLOR_GOLD = (255, 195, 15)
 COLOR_ORANGE = (255, 130, 30)
 COLOR_RED = (255, 65, 65)
+COLOR_CRIMSON = (220, 20, 60)
 COLOR_GREEN = (50, 225, 110)
 COLOR_PURPLE = (180, 70, 255)
 COLOR_BLUE = (60, 130, 255)
@@ -39,7 +40,7 @@ PLAYER_FRICTION = 0.985
 PLAYER_MAX_SPEED = 420.0
 PLAYER_SHOOT_COOLDOWN = 0.20
 
-# Configurações dos Projéteis
+# Configurações dos Projéteis do Jogador
 PROJECTILE_SPEED = 680.0
 PROJECTILE_RADIUS = 3
 PROJECTILE_LIFETIME = 1.35
@@ -118,20 +119,17 @@ SAFE_SPAWN_RADIUS = 180.0
 MAX_SAVE_SLOTS = 3
 INITIAL_PROFILE_COINS = 0
 
-# Recompensas de Moedas
-COIN_MAP_VALUE = 1                  # Moeda comum coletada no mapa: +1 moeda
-COIN_DISTANCE_MILESTONE_STEP = 100  # A cada 100 metros percorridos
-COIN_DISTANCE_REWARD = 2            # +2 moedas por marco de 100m
-COIN_MATCH_COMPLETION_BONUS = 0     # Bônus opcional de fim de partida (configurável)
+COIN_MAP_VALUE = 1
+COIN_DISTANCE_MILESTONE_STEP = 100
+COIN_DISTANCE_REWARD = 2
+COIN_MATCH_COMPLETION_BONUS = 0
 
-# Configurações das Moedas Físicas no Mapa
 COIN_ITEM_RADIUS = 12
 COIN_ITEM_LIFETIME = 11.0
 COIN_SPAWN_INTERVAL = 7.5
 COIN_SPAWN_CHANCE = 0.80
 MAX_ACTIVE_COINS = 4
 
-# Catálogo de Melhorias Permanentes da Loja
 SHOP_CATALOG = {
     "extra_shield": {
         "key": "extra_shield",
@@ -155,3 +153,57 @@ SHOP_CATALOG = {
         "price": 150
     }
 }
+
+# =====================================================================
+# SEÇÃO 13: OVNIs INIMIGOS E BATALHA CONTRA O ASTEROID BOSS
+# =====================================================================
+
+# Configurações dos OVNIs Hostis
+UFO_RADIUS = 20
+UFO_SPEED = 135.0
+UFO_MAX_LIFETIME = 24.0
+UFO_SPAWN_MIN_INTERVAL = 7.0
+UFO_SPAWN_MAX_INTERVAL = 14.0
+MAX_ACTIVE_UFOS = 2
+UFO_SHOOT_BASE_INTERVAL = 2.1
+UFO_SHOOT_MIN_INTERVAL = 1.05
+UFO_POINTS_REWARD = 15
+UFO_COINS_REWARD = 5
+
+# Projéteis Hostis (OVNIs)
+ENEMY_PROJECTILE_SPEED = 330.0
+ENEMY_PROJECTILE_RADIUS = 5
+ENEMY_PROJECTILE_LIFETIME = 3.2
+MAX_ENEMY_PROJECTILES = 16
+
+# Asteroid Boss — Gatilho, Vida e Dano
+BOSS_TRIGGER_DISTANCE = 500.0
+BOSS_MAX_HEALTH = 500
+BOSS_PROJECTILE_DAMAGE = 10     # Cada projétil do jogador causa 10 de dano
+BOSS_RADIUS = 88
+BOSS_TARGET_Y = 165.0           # Posição vertical de combate
+BOSS_HORIZONTAL_SPEED = 85.0    # Velocidade de oscilação Fase 1
+BOSS_PHASE2_SPEED_MULT = 1.45   # Multiplicador de velocidade na Fase 2
+
+# Sequência Cinematográfica de Entrada e Vitória
+BOSS_INTRO_DURATION = 4.0       # Segundos totais das 4 fases de entrada
+BOSS_VICTORY_DURATION = 4.0     # Segundos da sequência de destruição/vitória
+
+# Ataques de Detritos do Asteroid Boss
+BOSS_DEBRIS_RADIUS = 11
+BOSS_DEBRIS_SPEED_MIN = 185.0
+BOSS_DEBRIS_SPEED_MAX = 255.0
+MAX_ACTIVE_BOSS_DEBRIS = 18
+
+# Fase 1 (> 50% de vida)
+BOSS_PHASE1_ATTACK_INTERVAL = 2.1
+BOSS_PHASE1_DEBRIS_COUNT = 2
+
+# Fase 2 (<= 50% de vida)
+BOSS_PHASE2_ATTACK_INTERVAL = 1.3
+BOSS_PHASE2_DEBRIS_COUNT = 4
+
+# Recompensas Oficiais pela Derrota do Asteroid Boss
+BOSS_REWARD_POINTS = 500
+BOSS_REWARD_COINS = 100
+BOSS_REWARD_EVENT_KEY = "boss_defeated"

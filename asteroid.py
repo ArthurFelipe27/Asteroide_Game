@@ -1,5 +1,6 @@
 """
 Módulo da entidade Asteroid e lógica de geração/fragmentação.
+Inclui animação de dissolução suave para a entrada do Asteroid Boss.
 """
 
 import math
@@ -17,7 +18,7 @@ from settings import (
 class Asteroid(pygame.sprite.Sprite):
     """
     Representa um asteroide com formato poligonal único, categoria de tamanho,
-    velocidade independente e capacidade de se dividir ao ser destruído.
+    velocidade independente, divisão e dissolução cinematográfica.
     """
 
     def __init__(
@@ -47,15 +48,26 @@ class Asteroid(pygame.sprite.Sprite):
 
         self.angle = random.uniform(0, 360)
         self.rotation_speed = random.uniform(-95.0, 95.0)
-        self.local_Polygon = self._generate_irregular_polygon()
+        self.local_polygon = self._generate_irregular_polygon()
+
+        # Controle de dissolução suave durante a chegada do Boss
+        self.dissolving = False
+        self.dissolve_progress = 0.0
+        self.dissolve_duration = 1.2
 
         surface_size = int(self.radius * 2.8)
         self.image = pygame.Surface((surface_size, surface_size), pygame.SRCALPHA)
         self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
         self._render_polygon()
 
+    def start_dissolve(self, duration: float = 1.2) -> None:
+        """Inicia a animação de desaparecimento suave do asteroide."""
+        if not self.dissolving:
+            self.dissolving = True
+            self.dissolve_progress = 0.0
+            self.dissolve_duration = max(0.2, duration)
+
     def _generate_irregular_polygon(self) -> List[pygame.Vector2]:
-        """Gera vértices irregulares ao redor do raio base para visual autêntico."""
         num_vertices = int(self.config["vertices"])
         vertices: List[pygame.Vector2] = []
         for i in range(num_vertices):
@@ -68,24 +80,33 @@ class Asteroid(pygame.sprite.Sprite):
         return vertices
 
     def _render_polygon(self) -> None:
-        """Desenha o polígono rotacionado na superfície do sprite."""
         self.image.fill((0, 0, 0, 0))
+        scale = max(0.08, 1.0 - self.dissolve_progress) if self.dissolving else 1.0
+        alpha = max(0, int(255 * scale))
+
         center = pygame.Vector2(self.image.get_width() / 2, self.image.get_height() / 2)
         transformed_points = [
-            center + vertex.rotate(self.angle) for vertex in self.local_Polygon
+            center + (vertex * scale).rotate(self.angle) for vertex in self.local_polygon
         ]
-        # Preenchimento sutil escuro e contorno destacado
+
         fill_color = (
             max(20, self.color[0] // 4),
             max(20, self.color[1] // 4),
             max(25, self.color[2] // 4),
-            210
+            int(210 * scale)
         )
+        stroke_color = (self.color[0], self.color[1], self.color[2], alpha)
+
         pygame.draw.polygon(self.image, fill_color, transformed_points)
-        pygame.draw.polygon(self.image, self.color, transformed_points, 2)
+        pygame.draw.polygon(self.image, stroke_color, transformed_points, 2)
 
     def update(self, dt: float) -> None:
-        """Atualiza posição, rotação e aplica screen-wrap nas bordas do cenário."""
+        if self.dissolving:
+            self.dissolve_progress += dt / self.dissolve_duration
+            if self.dissolve_progress >= 1.0:
+                self.kill()
+                return
+
         self.pos += self.velocity * dt
         self.angle = (self.angle + self.rotation_speed * dt) % 360.0
 
@@ -104,10 +125,6 @@ class Asteroid(pygame.sprite.Sprite):
         self.rect.center = (round(self.pos.x), round(self.pos.y))
 
     def split(self) -> List["Asteroid"]:
-        """
-        Divide o asteroide em fragmentos menores caso sua categoria permita.
-        Grande -> 2 Médios | Médio -> 2 Pequenos | Pequeno -> Nenhum.
-        """
         next_cat = self.config["next_category"]
         split_count = int(self.config["split_count"])
         if not next_cat or split_count <= 0:
@@ -137,13 +154,8 @@ class Asteroid(pygame.sprite.Sprite):
 
 
 def spawn_edge_asteroid(player_pos: pygame.Vector2, distance_meters: float) -> Asteroid:
-    """
-    Cria um novo asteroide nas bordas da tela garantindo distância segura da nave
-    e direcionando-o para a região interna da tela.
-    """
-    # Pesos dinâmicos: conforme a distância avança, surgem mais asteroides grandes e ágeis
     if distance_meters < 150:
-        weights = [0.40, 0.38, 0.22]  # large, medium, small
+        weights = [0.40, 0.38, 0.22]
     elif distance_meters < 450:
         weights = [0.48, 0.32, 0.20]
     else:
@@ -168,7 +180,6 @@ def spawn_edge_asteroid(player_pos: pygame.Vector2, distance_meters: float) -> A
         if spawn_pos.distance_to(player_pos) >= SAFE_SPAWN_RADIUS:
             break
 
-    # Direciona o asteroide para um ponto interno aleatório do cenário
     target_x = random.uniform(SCREEN_WIDTH * 0.2, SCREEN_WIDTH * 0.8)
     target_y = random.uniform(SCREEN_HEIGHT * 0.2, SCREEN_HEIGHT * 0.8)
     direction = (pygame.Vector2(target_x, target_y) - spawn_pos).normalize()

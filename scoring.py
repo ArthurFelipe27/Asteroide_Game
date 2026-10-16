@@ -1,55 +1,62 @@
 """
-Módulo de regras de negócio para pontuação, distância, controle de marcos
-e integração com as recompensas de moedas da partida.
+Módulo de regras de negócio para pontuação, distância, controle de marcos,
+recompensas de OVNIs e recompensa idempotente do Asteroid Boss.
 """
 
-from typing import Optional
+from typing import Optional, Set
 from settings import (
     ASTEROID_CATEGORIES,
     PIXELS_PER_METER,
     BASE_CRUISE_SPEED_METERS,
     DISTANCE_MILESTONE_STEP,
-    DISTANCE_MILESTONE_POINTS
+    DISTANCE_MILESTONE_POINTS,
+    UFO_POINTS_REWARD,
+    UFO_COINS_REWARD,
+    BOSS_REWARD_POINTS
 )
 from coin import CoinSessionTracker
 
 
 class ScoreManager:
     """
-    Controla os pontos de destruição, pontos de marcos de distância,
-    estatísticas da partida e recompensas automáticas de moedas.
+    Controla pontos de destruição, pontos de distância, pontos de bônus (OVNI/Boss),
+    estatísticas da partida e recompensas de moedas.
     """
 
     def __init__(self, coin_tracker: Optional[CoinSessionTracker] = None) -> None:
         self.coin_tracker = coin_tracker if coin_tracker is not None else CoinSessionTracker()
         self.destruction_points: int = 0
         self.distance_points: int = 0
+        self.bonus_points: int = 0
         self.distance_meters: float = 0.0
         self.last_milestone_awarded: int = 0
         self.asteroids_destroyed: int = 0
+        self.ufos_destroyed: int = 0
+        self.bosses_defeated: int = 0
+        self._awarded_events: Set[str] = set()
 
     def reset(self) -> None:
-        """Reinicia todos os contadores de pontos, distância e moedas da sessão."""
+        """Reinicia todos os contadores para uma nova partida limpa."""
         self.destruction_points = 0
         self.distance_points = 0
+        self.bonus_points = 0
         self.distance_meters = 0.0
         self.last_milestone_awarded = 0
         self.asteroids_destroyed = 0
+        self.ufos_destroyed = 0
+        self.bosses_defeated = 0
+        self._awarded_events.clear()
         self.coin_tracker.reset()
 
     @property
     def total_score(self) -> int:
-        return self.destruction_points + self.distance_points
+        return self.destruction_points + self.distance_points + self.bonus_points
 
     @property
     def session_coins(self) -> int:
         return self.coin_tracker.session_total
 
     def register_asteroid_destruction(self, category: str) -> int:
-        """
-        Soma os pontos da categoria do asteroide (+2, +4 ou +8)
-        e credita as moedas correspondentes (+1, +2 ou +4) na sessão.
-        """
         if category not in ASTEROID_CATEGORIES:
             raise ValueError(f"Categoria de asteroide inválida: {category}")
 
@@ -59,15 +66,31 @@ class ScoreManager:
         self.coin_tracker.add_asteroid_reward(category)
         return points
 
+    def register_ufo_destruction(self) -> int:
+        """Soma os pontos (+15) e moedas (+5) pela destruição de um OVNI hostil."""
+        self.destruction_points += UFO_POINTS_REWARD
+        self.ufos_destroyed += 1
+        self.coin_tracker.add_collected_coin(UFO_COINS_REWARD)
+        return UFO_POINTS_REWARD
+
+    def register_boss_victory(self, run_id: str) -> int:
+        """
+        Concede +500 pontos pela derrota do Asteroid Boss de forma idempotente.
+        Chamadas repetidas com o mesmo run_id na mesma partida são bloqueadas.
+        """
+        event_token = f"{run_id}:boss_defeated"
+        if event_token in self._awarded_events:
+            return 0
+
+        self._awarded_events.add(event_token)
+        self.bonus_points += BOSS_REWARD_POINTS
+        self.bosses_defeated += 1
+        return BOSS_REWARD_POINTS
+
     def register_coin_pickup(self, value: int = 1) -> int:
-        """Registra a coleta de uma moeda física no cenário."""
         return self.coin_tracker.add_collected_coin(value)
 
     def add_distance_meters(self, meters_delta: float) -> int:
-        """
-        Incrementa a distância em metros, verifica marcos de 50m (+3 pontos)
-        e marcos de 100m (+2 moedas).
-        """
         if meters_delta <= 0.0:
             return 0
 

@@ -1,0 +1,1 @@
+"""Pacote modular do projeto Asteroids 2D."""

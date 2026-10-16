@@ -1,0 +1,236 @@
+"""
+Módulo gerenciador de recursos gráficos (AssetManager).
+Carrega os sprites em pixel art uma única vez, remove fundos sólidos de borda
+preservando contornos internos, mantém a proporção sem suavização (nearest-neighbor)
+e armazena todas as superfícies em cache.
+"""
+
+from collections import deque
+from pathlib import Path
+from typing import Dict, Tuple, Optional, List
+import pygame
+
+from asteroids.core.paths import PROJECT_ROOT, SPRITES_DIR
+
+
+class AssetManager:
+    """Singleton de carregamento e cache de sprites em Pixel Art."""
+
+    _instance: Optional["AssetManager"] = None
+
+    SPRITE_PATHS: Dict[str, List[Path]] = {
+        "player": [
+            SPRITES_DIR / "player" / "Nave.jpg",
+            SPRITES_DIR / "player" / "Nave.png",
+            PROJECT_ROOT / "Nave.jpg",
+            PROJECT_ROOT / "Nave.png"
+        ],
+        "asteroid_large": [
+            SPRITES_DIR / "asteroids" / "Asteroide_Grande.jpg",
+            SPRITES_DIR / "asteroids" / "Asteroide_Grande.png",
+            PROJECT_ROOT / "Asteroide_Grande.jpg",
+            PROJECT_ROOT / "Asteroide_Grande.png"
+        ],
+        "asteroid_medium": [
+            SPRITES_DIR / "asteroids" / "Asteroide_Medio.jpg",
+            SPRITES_DIR / "asteroids" / "Asteroide_Medio.png",
+            PROJECT_ROOT / "Asteroide_Medio.jpg",
+            PROJECT_ROOT / "Asteroide_Medio.png"
+        ],
+        "asteroid_small": [
+            SPRITES_DIR / "asteroids" / "Asteroide_Pequeno.jpg",
+            SPRITES_DIR / "asteroids" / "Asteroide_Pequeno.png",
+            PROJECT_ROOT / "Asteroide_Pequeno.jpg",
+            PROJECT_ROOT / "Asteroide_Pequeno.png"
+        ],
+        "ufo": [
+            SPRITES_DIR / "enemies" / "UFO.png",
+            SPRITES_DIR / "enemies" / "UFO.jpg",
+            PROJECT_ROOT / "UFO.png",
+            PROJECT_ROOT / "UFO.jpg"
+        ],
+        "boss": [
+            SPRITES_DIR / "boss" / "Asteroide_Boss.jpg",
+            SPRITES_DIR / "boss" / "Asteroide_Boss.png",
+            PROJECT_ROOT / "Asteroide_Boss.jpg",
+            PROJECT_ROOT / "Asteroide_Boss.png"
+        ]
+    }
+
+    def __init__(self) -> None:
+        self._raw_cache: Dict[str, Optional[pygame.Surface]] = {}
+        self._scaled_cache: Dict[Tuple[str, int, int], pygame.Surface] = {}
+        self._loaded = False
+
+    @classmethod
+    def get_instance(cls) -> "AssetManager":
+        if cls._instance is None:
+            cls._instance = cls()
+        return cls._instance
+
+    def preload_all(self) -> None:
+        """Carrega todos os sprites principais na memória no início do jogo."""
+        if self._loaded:
+            return
+        for key in self.SPRITE_PATHS:
+            self._load_clean_sprite(key)
+        self._loaded = True
+
+    def _resolve_file_path(self, key: str) -> Optional[Path]:
+        for candidate in self.SPRITE_PATHS.get(key, []):
+            if candidate.exists() and candidate.is_file():
+                return candidate
+        return None
+
+    @staticmethod
+    def _safe_convert_alpha(surface: pygame.Surface) -> pygame.Surface:
+        try:
+            if pygame.display.get_surface() is not None:
+                return surface.convert_alpha()
+        except pygame.error:
+            pass
+        return surface.copy()
+
+    @staticmethod
+    def _strip_border_background_and_crop(
+        surface: pygame.Surface, tolerance: int = 34
+    ) -> pygame.Surface:
+        work_surf = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+        work_surf.blit(surface, (0, 0))
+        w, h = work_surf.get_size()
+        if w <= 2 or h <= 2:
+            return work_surf
+
+        corner_alphas = [
+            work_surf.get_at((0, 0)).a,
+            work_surf.get_at((w - 1, 0)).a,
+            work_surf.get_at((0, h - 1)).a,
+            work_surf.get_at((w - 1, h - 1)).a
+        ]
+        if min(corner_alphas) < 10:
+            bbox = work_surf.get_bounding_rect(min_alpha=15)
+            if bbox.width > 0 and bbox.height > 0:
+                return work_surf.subsurface(bbox).copy()
+            return work_surf
+
+        bg_color = work_surf.get_at((0, 0))
+        br, bg_g, bb = bg_color.r, bg_color.g, bg_color.b
+
+        visited = bytearray(w * h)
+        queue: deque[Tuple[int, int]] = deque()
+
+        def is_bg_pixel(px: int, py: int) -> bool:
+            c = work_surf.get_at((px, py))
+            return (
+                abs(c.r - br) <= tolerance
+                and abs(c.g - bg_g) <= tolerance
+                and abs(c.b - bb) <= tolerance
+            )
+
+        for x in range(w):
+            for y in (0, h - 1):
+                idx = y * w + x
+                if not visited[idx] and is_bg_pixel(x, y):
+                    visited[idx] = 1
+                    queue.append((x, y))
+        for y in range(h):
+            for x in (0, w - 1):
+                idx = y * w + x
+                if not visited[idx] and is_bg_pixel(x, y):
+                    visited[idx] = 1
+                    queue.append((x, y))
+
+        work_surf.lock()
+        while queue:
+            cx, cy = queue.popleft()
+            work_surf.set_at((cx, cy), (0, 0, 0, 0))
+            for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+                if 0 <= nx < w and 0 <= ny < h:
+                    n_idx = ny * w + nx
+                    if not visited[n_idx] and is_bg_pixel(nx, ny):
+                        visited[n_idx] = 1
+                        queue.append((nx, ny))
+        work_surf.unlock()
+
+        bbox = work_surf.get_bounding_rect(min_alpha=15)
+        if bbox.width > 0 and bbox.height > 0:
+            return work_surf.subsurface(bbox).copy()
+        return work_surf
+
+    def _load_clean_sprite(self, key: str) -> Optional[pygame.Surface]:
+        if key in self._raw_cache:
+            return self._raw_cache[key]
+
+        file_path = self._resolve_file_path(key)
+        if file_path is None:
+            print(
+                f"[AVISO ASSETS] Recurso gráfico '{key}' não encontrado em {SPRITES_DIR}. "
+                f"Verifique a pasta assets/sprites/."
+            )
+            self._raw_cache[key] = None
+            return None
+
+        try:
+            loaded = pygame.image.load(str(file_path))
+            lw, lh = loaded.get_size()
+            max_work_dim = 260
+            if max(lw, lh) > max_work_dim:
+                scale_ratio = max_work_dim / float(max(lw, lh))
+                nw = max(16, int(round(lw * scale_ratio)))
+                nh = max(16, int(round(lh * scale_ratio)))
+                loaded = pygame.transform.scale(loaded, (nw, nh))
+
+            cleaned = self._strip_border_background_and_crop(loaded)
+            final_surf = self._safe_convert_alpha(cleaned)
+            self._raw_cache[key] = final_surf
+            return final_surf
+        except (pygame.error, OSError) as err:
+            print(f"[ERRO ASSETS] Falha ao carregar '{file_path}': {err}")
+            self._raw_cache[key] = None
+            return None
+
+    def get_sprite(
+        self,
+        key: str,
+        target_diameter: int,
+        keep_aspect: bool = True
+    ) -> Optional[pygame.Surface]:
+        target_diameter = max(8, int(target_diameter))
+        cache_key = (key, target_diameter, 1 if keep_aspect else 0)
+        if cache_key in self._scaled_cache:
+            return self._scaled_cache[cache_key]
+
+        raw = self._load_clean_sprite(key)
+        if raw is None:
+            return None
+
+        rw, rh = raw.get_size()
+        if keep_aspect and rw > 0 and rh > 0:
+            if rw >= rh:
+                new_w = target_diameter
+                new_h = max(6, int(round(target_diameter * (rh / float(rw)))))
+            else:
+                new_h = target_diameter
+                new_w = max(6, int(round(target_diameter * (rw / float(rh)))))
+        else:
+            new_w, new_h = target_diameter, target_diameter
+
+        scaled = pygame.transform.scale(raw, (new_w, new_h))
+        scaled = self._safe_convert_alpha(scaled)
+        self._scaled_cache[cache_key] = scaled
+        return scaled
+
+    @staticmethod
+    def create_color_flash_surface(
+        source: pygame.Surface,
+        tint_rgb: Tuple[int, int, int],
+        alpha_strength: int = 150
+    ) -> pygame.Surface:
+        result = source.copy()
+        mask = pygame.mask.from_surface(source)
+        overlay = mask.to_surface(
+            setcolor=(tint_rgb[0], tint_rgb[1], tint_rgb[2], alpha_strength),
+            unsetcolor=(0, 0, 0, 0)
+        )
+        result.blit(overlay, (0, 0))
+        return result

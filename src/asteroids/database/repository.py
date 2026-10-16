@@ -1,0 +1,715 @@
+"""
+Módulo responsável pela persistência de dados em SQLite.
+Gerencia perfis (save_slots), melhorias permanentes (upgrades),
+inventário de consumíveis (consumables), eventos idempotentes de recompensa
+(reward_events) e histórico completo de partidas (scores).
+"""
+
+import sqlite3
+from datetime import datetime
+from typing import List, Dict, Any, Optional, Tuple
+from asteroids.core.settings import (
+    DB_PATH,
+    MAX_SAVE_SLOTS,
+    INITIAL_PROFILE_COINS,
+    BOSS_REWARD_COINS,
+    BOSS_REWARD_EVENT_KEY,
+    EXTRA_LIFE_KEY,
+    EXTRA_LIFE_MAX_UNITS
+)
+
+
+class DatabaseManager:
+    """Gerencia conexões, migrações não-destrutivas e transações SQLite."""
+
+    def __init__(self, db_path: str = DB_PATH) -> None:
+        self.db_path = db_path
+        self.initialize_database()
+
+    def _get_connection(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path, timeout=10.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON;")
+        return conn
+
+    def initialize_database(self) -> bool:
+        """
+        Cria tabelas e aplica migrações não-destrutivas preservando dados existentes.
+        """
+        create_saves_sql = """
+        CREATE TABLE IF NOT EXISTS save_slots (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            slot_number INTEGER NOT NULL UNIQUE CHECK (slot_number BETWEEN 1 AND 3),
+            player_name TEXT NOT NULL,
+            coins INTEGER NOT NULL DEFAULT 0 CHECK (coins >= 0),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        """
+
+        create_upgrades_sql = """
+        CREATE TABLE IF NOT EXISTS upgrades (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            save_id INTEGER NOT NULL,
+            upgrade_key TEXT NOT NULL,
+            purchased_at TEXT NOT NULL,
+            UNIQUE(save_id, upgrade_key),
+            FOREIGN KEY (save_id) REFERENCES save_slots(id) ON DELETE CASCADE
+        );
+        """
+
+        create_consumables_sql = """
+        CREATE TABLE IF NOT EXISTS consumables (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            save_id INTEGER NOT NULL,
+            item_key TEXT NOT NULL,
+            quantity INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0 AND quantity <= 1),
+            updated_at TEXT NOT NULL,
+            UNIQUE(save_id, item_key),
+            FOREIGN KEY (save_id) REFERENCES save_slots(id) ON DELETE CASCADE
+        );
+        """
+
+        create_reward_events_sql = """
+        CREATE TABLE IF NOT EXISTS reward_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            save_id INTEGER DEFAULT NULL,
+            run_id TEXT NOT NULL,
+            event_key TEXT NOT NULL,
+            amount INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            UNIQUE(run_id, event_key),
+            FOREIGN KEY (save_id) REFERENCES save_slots(id) ON DELETE CASCADE
+        );
+        """
+
+        create_scores_sql = """
+        CREATE TABLE IF NOT EXISTS scores (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id TEXT DEFAULT NULL,
+            save_id INTEGER DEFAULT NULL,
+            player_name TEXT NOT NULL DEFAULT 'Piloto',
+            score INTEGER NOT NULL DEFAULT 0,
+            distance REAL NOT NULL DEFAULT 0.0,
+            asteroids_destroyed INTEGER NOT NULL DEFAULT 0,
+            ufos_destroyed INTEGER NOT NULL DEFAULT 0,
+            bosses_defeated INTEGER NOT NULL DEFAULT 0,
+            coins_earned INTEGER NOT NULL DEFAULT 0,
+            played_at TEXT NOT NULL,
+            FOREIGN KEY (save_id) REFERENCES save_slots(id) ON DELETE CASCADE
+        );
+        """
+
+        create_index_sql = """
+        CREATE INDEX IF NOT EXISTS idx_scores_ranking
+        ON scores (score DESC, distance DESC, played_at ASC);
+        """
+
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute(create_saves_sql)
+            cursor.execute(create_upgrades_sql)
+            cursor.execute(create_consumables_sql)
+            cursor.execute(create_reward_events_sql)
+            cursor.execute(create_scores_sql)
+
+            # Migrações não-destrutivas na tabela 'scores' para bancos de versões anteriores
+            cursor.execute("PRAGMA table_info(scores);")
+            existing_cols = {row["name"] for row in cursor.fetchall()}
+
+            migrations = [
+                ("save_id", "INTEGER DEFAULT NULL REFERENCES save_slots(id) ON DELETE CASCADE"),
+                ("run_id", "TEXT DEFAULT NULL"),
+                ("ufos_destroyed", "INTEGER NOT NULL DEFAULT 0"),
+                ("bosses_defeated", "INTEGER NOT NULL DEFAULT 0"),
+                ("coins_earned", "INTEGER NOT NULL DEFAULT 0")
+            ]
+            for col_name, col_def in migrations:
+                if col_name not in existing_cols:
+                    cursor.execute(f"ALTER TABLE scores ADD COLUMN {col_name} {col_def};")
+
+            cursor.execute(create_index_sql)
+            conn.commit()
+            return True
+        except sqlite3.Error as err:
+            print(f"[ERRO SQLite] Falha ao inicializar/migrar banco de dados: {err}")
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    # =========================================================================
+    # OPERAÇÕES DE SLOTS DE SALVAMENTO (SAVE SLOTS)
+    # =========================================================================
+
+    def create_save_slot(self, slot_number: int, player_name: str) -> Optional[int]:
+        if not (1 <= slot_number <= MAX_SAVE_SLOTS):
+            return None
+
+        clean_name = (player_name or "").strip()[:18] or f"Piloto {slot_number}"
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        insert_sql = """
+        INSERT INTO save_slots (slot_number, player_name, coins, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?);
+        """
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute(
+                insert_sql,
+                (slot_number, clean_name, INITIAL_PROFILE_COINS, now_str, now_str)
+            )
+            conn.commit()
+            return cursor.lastrowid
+        except sqlite3.Error:
+            return None
+        finally:
+            if conn:
+                conn.close()
+
+    def get_save_by_slot(self, slot_number: int) -> Optional[Dict[str, Any]]:
+        query_sql = """
+        SELECT
+            s.id,
+            s.slot_number,
+            s.player_name,
+            s.coins,
+            s.created_at,
+            s.updated_at,
+            COALESCE((SELECT MAX(sc.score) FROM scores sc WHERE sc.save_id = s.id), 0) AS high_score,
+            COALESCE((SELECT MAX(sc.distance) FROM scores sc WHERE sc.save_id = s.id), 0.0) AS max_distance,
+            COALESCE((SELECT COUNT(sc.id) FROM scores sc WHERE sc.save_id = s.id), 0) AS total_matches,
+            COALESCE((SELECT SUM(sc.asteroids_destroyed) FROM scores sc WHERE sc.save_id = s.id), 0) AS total_asteroids,
+            COALESCE((SELECT SUM(sc.ufos_destroyed) FROM scores sc WHERE sc.save_id = s.id), 0) AS total_ufos,
+            COALESCE(
+                (SELECT COUNT(re.id) FROM reward_events re WHERE re.save_id = s.id AND re.event_key = 'boss_defeated'),
+                0
+            ) AS total_bosses,
+            COALESCE((SELECT COUNT(u.id) FROM upgrades u WHERE u.save_id = s.id), 0) AS upgrades_count
+        FROM save_slots s
+        WHERE s.slot_number = ?;
+        """
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute(query_sql, (slot_number,))
+            row = cursor.fetchone()
+            if not row:
+                return None
+
+            profile = dict(row)
+            cursor.execute(
+                "SELECT upgrade_key FROM upgrades WHERE save_id = ? ORDER BY id ASC;",
+                (profile["id"],)
+            )
+            profile["upgrades"] = [r["upgrade_key"] for r in cursor.fetchall()]
+
+            cursor.execute(
+                "SELECT item_key, quantity FROM consumables WHERE save_id = ?;",
+                (profile["id"],)
+            )
+            consumables_map = {r["item_key"]: int(r["quantity"]) for r in cursor.fetchall()}
+            profile["consumables"] = consumables_map
+            profile["extra_life"] = consumables_map.get(EXTRA_LIFE_KEY, 0)
+            return profile
+        except sqlite3.Error as err:
+            print(f"[ERRO SQLite] Falha ao buscar slot {slot_number}: {err}")
+            return None
+        finally:
+            if conn:
+                conn.close()
+
+    def get_save_by_id(self, save_id: int) -> Optional[Dict[str, Any]]:
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("SELECT slot_number FROM save_slots WHERE id = ?;", (save_id,))
+            row = cursor.fetchone()
+            if not row:
+                return None
+            slot_num = int(row["slot_number"])
+        except sqlite3.Error:
+            return None
+        finally:
+            if conn:
+                conn.close()
+        return self.get_save_by_slot(slot_num)
+
+    def get_all_slots_overview(self) -> List[Optional[Dict[str, Any]]]:
+        return [self.get_save_by_slot(slot) for slot in range(1, MAX_SAVE_SLOTS + 1)]
+
+    def delete_save_slot(self, slot_number: int) -> bool:
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE;")
+            cursor.execute("SELECT id FROM save_slots WHERE slot_number = ?;", (slot_number,))
+            row = cursor.fetchone()
+            if not row:
+                conn.rollback()
+                return False
+
+            save_id = int(row["id"])
+            cursor.execute("DELETE FROM reward_events WHERE save_id = ?;", (save_id,))
+            cursor.execute("DELETE FROM consumables WHERE save_id = ?;", (save_id,))
+            cursor.execute("DELETE FROM scores WHERE save_id = ?;", (save_id,))
+            cursor.execute("DELETE FROM upgrades WHERE save_id = ?;", (save_id,))
+            cursor.execute("DELETE FROM save_slots WHERE id = ?;", (save_id,))
+            conn.commit()
+            return True
+        except sqlite3.Error as err:
+            if conn:
+                conn.rollback()
+            print(f"[ERRO SQLite] Falha ao excluir slot {slot_number}: {err}")
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    # =========================================================================
+    # OPERAÇÕES DE MOEDAS, LOJA, CONSUMÍVEIS E RECOMPENSA DO CHEFE
+    # =========================================================================
+
+    def claim_boss_reward_idempotent(
+        self,
+        save_id: Optional[int],
+        run_id: str,
+        coin_amount: int = BOSS_REWARD_COINS,
+        event_key: str = BOSS_REWARD_EVENT_KEY
+    ) -> bool:
+        """
+        Registra o evento de derrota do Asteroid Boss e credita +100 moedas
+        ao save ativo na mesma transação SQLite.
+        """
+        if not run_id:
+            return False
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        safe_amount = max(0, int(coin_amount))
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE;")
+
+            cursor.execute(
+                "SELECT 1 FROM reward_events WHERE run_id = ? AND event_key = ?;",
+                (run_id, event_key)
+            )
+            if cursor.fetchone():
+                conn.rollback()
+                return False
+
+            cursor.execute(
+                """
+                INSERT INTO reward_events (save_id, run_id, event_key, amount, created_at)
+                VALUES (?, ?, ?, ?, ?);
+                """,
+                (save_id, run_id, event_key, safe_amount, now_str)
+            )
+
+            if save_id is not None and safe_amount > 0:
+                cursor.execute(
+                    "UPDATE save_slots SET coins = coins + ?, updated_at = ? WHERE id = ?;",
+                    (safe_amount, now_str, int(save_id))
+                )
+
+            conn.commit()
+            return True
+        except sqlite3.Error:
+            if conn:
+                conn.rollback()
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    def add_coins(self, save_id: int, amount: int) -> bool:
+        if amount < 0:
+            return False
+        if amount == 0:
+            return True
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE;")
+            cursor.execute(
+                "UPDATE save_slots SET coins = coins + ?, updated_at = ? WHERE id = ?;",
+                (int(amount), now_str, int(save_id))
+            )
+            if cursor.rowcount == 0:
+                conn.rollback()
+                return False
+            conn.commit()
+            return True
+        except sqlite3.Error:
+            if conn:
+                conn.rollback()
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    def purchase_upgrade(self, save_id: int, upgrade_key: str, price: int) -> Tuple[bool, str]:
+        """Realiza a compra atômica de uma melhoria permanente na loja."""
+        if price < 0:
+            return False, "Preço inválido."
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE;")
+
+            cursor.execute("SELECT coins FROM save_slots WHERE id = ?;", (int(save_id),))
+            row = cursor.fetchone()
+            if not row:
+                conn.rollback()
+                return False, "Perfil de salvamento não encontrado."
+
+            current_coins = int(row["coins"])
+
+            cursor.execute(
+                "SELECT 1 FROM upgrades WHERE save_id = ? AND upgrade_key = ?;",
+                (int(save_id), upgrade_key)
+            )
+            if cursor.fetchone():
+                conn.rollback()
+                return False, "Esta melhoria já foi desbloqueada neste perfil."
+
+            if current_coins < price:
+                conn.rollback()
+                return False, f"Saldo insuficiente! Necessário: {price} moedas."
+
+            cursor.execute(
+                "UPDATE save_slots SET coins = coins - ?, updated_at = ? WHERE id = ?;",
+                (int(price), now_str, int(save_id))
+            )
+            cursor.execute(
+                "INSERT INTO upgrades (save_id, upgrade_key, purchased_at) VALUES (?, ?, ?);",
+                (int(save_id), upgrade_key, now_str)
+            )
+            conn.commit()
+            return True, "Melhoria permanente desbloqueada com sucesso!"
+        except sqlite3.Error as err:
+            if conn:
+                conn.rollback()
+            return False, f"Erro de banco de dados na transação: {err}"
+        finally:
+            if conn:
+                conn.close()
+
+    def purchase_consumable(
+        self,
+        save_id: int,
+        item_key: str,
+        price: int,
+        max_quantity: int = EXTRA_LIFE_MAX_UNITS
+    ) -> Tuple[bool, str]:
+        """
+        Realiza a compra atômica de um item consumível (ex: Vida Extra):
+        - Verifica o saldo do perfil
+        - Verifica se a quantidade atual já atingiu o limite máximo (1 unidade)
+        - Desconta o valor e atualiza o inventário na mesma transação SQLite
+        """
+        if price < 0 or max_quantity < 1:
+            return False, "Parâmetros de compra inválidos."
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE;")
+
+            cursor.execute("SELECT coins FROM save_slots WHERE id = ?;", (int(save_id),))
+            row = cursor.fetchone()
+            if not row:
+                conn.rollback()
+                return False, "Perfil de salvamento não encontrado."
+
+            current_coins = int(row["coins"])
+
+            cursor.execute(
+                "SELECT quantity FROM consumables WHERE save_id = ? AND item_key = ?;",
+                (int(save_id), item_key)
+            )
+            c_row = cursor.fetchone()
+            current_qty = int(c_row["quantity"]) if c_row else 0
+
+            if current_qty >= max_quantity:
+                conn.rollback()
+                return False, "Você já possui uma Vida Extra disponível no inventário!"
+
+            if current_coins < price:
+                conn.rollback()
+                return False, f"Saldo insuficiente! Necessário: {price} moedas."
+
+            cursor.execute(
+                "UPDATE save_slots SET coins = coins - ?, updated_at = ? WHERE id = ?;",
+                (int(price), now_str, int(save_id))
+            )
+
+            if c_row:
+                cursor.execute(
+                    """
+                    UPDATE consumables
+                    SET quantity = quantity + 1, updated_at = ?
+                    WHERE save_id = ? AND item_key = ?;
+                    """,
+                    (now_str, int(save_id), item_key)
+                )
+            else:
+                cursor.execute(
+                    """
+                    INSERT INTO consumables (save_id, item_key, quantity, updated_at)
+                    VALUES (?, ?, 1, ?);
+                    """,
+                    (int(save_id), item_key, now_str)
+                )
+
+            conn.commit()
+            return True, "Vida Extra adquirida e armazenada no inventário!"
+        except sqlite3.Error as err:
+            if conn:
+                conn.rollback()
+            return False, f"Erro de banco de dados na transação: {err}"
+        finally:
+            if conn:
+                conn.close()
+
+    def consume_item(self, save_id: int, item_key: str = EXTRA_LIFE_KEY) -> bool:
+        """
+        Consome atomicamente 1 unidade de um item do inventário do save ativo.
+        Retorna True se havia 1 unidade e ela foi removida, ou False caso contrário.
+        """
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE;")
+
+            cursor.execute(
+                "SELECT quantity FROM consumables WHERE save_id = ? AND item_key = ?;",
+                (int(save_id), item_key)
+            )
+            row = cursor.fetchone()
+            if not row or int(row["quantity"]) <= 0:
+                conn.rollback()
+                return False
+
+            cursor.execute(
+                """
+                UPDATE consumables
+                SET quantity = quantity - 1, updated_at = ?
+                WHERE save_id = ? AND item_key = ?;
+                """,
+                (now_str, int(save_id), item_key)
+            )
+            cursor.execute(
+                "UPDATE save_slots SET updated_at = ? WHERE id = ?;",
+                (now_str, int(save_id))
+            )
+            conn.commit()
+            return True
+        except sqlite3.Error:
+            if conn:
+                conn.rollback()
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    def get_consumable_quantity(self, save_id: int, item_key: str = EXTRA_LIFE_KEY) -> int:
+        """Retorna a quantidade disponível de um consumível específico no perfil."""
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT quantity FROM consumables WHERE save_id = ? AND item_key = ?;",
+                (int(save_id), item_key)
+            )
+            row = cursor.fetchone()
+            return int(row["quantity"]) if row else 0
+        except sqlite3.Error:
+            return 0
+        finally:
+            if conn:
+                conn.close()
+
+    def get_unlocked_upgrades(self, save_id: int) -> List[str]:
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT upgrade_key FROM upgrades WHERE save_id = ? ORDER BY id ASC;",
+                (int(save_id),)
+            )
+            return [row["upgrade_key"] for row in cursor.fetchall()]
+        except sqlite3.Error:
+            return []
+        finally:
+            if conn:
+                conn.close()
+
+    # =========================================================================
+    # REGISTRO DE PARTIDAS E RANKING
+    # =========================================================================
+
+    def record_match_result(
+        self,
+        save_id: Optional[int],
+        player_name: str,
+        score: int,
+        distance: float,
+        asteroids_destroyed: int,
+        coins_earned: int = 0,
+        ufos_destroyed: int = 0,
+        bosses_defeated: int = 0,
+        run_id: Optional[str] = None,
+        total_match_coins_recorded: Optional[int] = None
+    ) -> bool:
+        clean_name = (player_name or "").strip()[:20] or "Piloto"
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        pending_coins = max(0, int(coins_earned))
+        historical_coins = (
+            max(0, int(total_match_coins_recorded))
+            if total_match_coins_recorded is not None
+            else pending_coins
+        )
+
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE;")
+
+            if save_id is not None and pending_coins > 0:
+                cursor.execute(
+                    "UPDATE save_slots SET coins = coins + ?, updated_at = ? WHERE id = ?;",
+                    (pending_coins, now_str, int(save_id))
+                )
+
+            cursor.execute(
+                """
+                INSERT INTO scores (
+                    run_id, save_id, player_name, score, distance,
+                    asteroids_destroyed, ufos_destroyed, bosses_defeated,
+                    coins_earned, played_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """,
+                (
+                    run_id,
+                    save_id,
+                    clean_name,
+                    int(score),
+                    round(float(distance), 2),
+                    int(asteroids_destroyed),
+                    int(ufos_destroyed),
+                    int(bosses_defeated),
+                    historical_coins,
+                    now_str
+                )
+            )
+            conn.commit()
+            return True
+        except sqlite3.Error as err:
+            if conn:
+                conn.rollback()
+            print(f"[ERRO SQLite] Falha ao registrar partida: {err}")
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    def save_score(
+        self,
+        player_name: str,
+        score: int,
+        distance: float,
+        asteroids_destroyed: int,
+        save_id: Optional[int] = None
+    ) -> bool:
+        return self.record_match_result(
+            save_id=save_id,
+            player_name=player_name,
+            score=score,
+            distance=distance,
+            asteroids_destroyed=asteroids_destroyed,
+            coins_earned=0
+        )
+
+    def get_high_score(self, save_id: Optional[int] = None) -> int:
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            if save_id is not None:
+                cursor.execute(
+                    "SELECT MAX(score) AS max_score FROM scores WHERE save_id = ?;",
+                    (int(save_id),)
+                )
+            else:
+                cursor.execute("SELECT MAX(score) AS max_score FROM scores;")
+            row = cursor.fetchone()
+            if row and row["max_score"] is not None:
+                return int(row["max_score"])
+            return 0
+        except sqlite3.Error:
+            return 0
+        finally:
+            if conn:
+                conn.close()
+
+    def get_top_scores(
+        self, limit: int = 10, save_id: Optional[int] = None
+    ) -> List[Dict[str, Any]]:
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            if save_id is not None:
+                cursor.execute(
+                    """
+                    SELECT id, run_id, save_id, player_name, score, distance,
+                           asteroids_destroyed, ufos_destroyed, bosses_defeated,
+                           coins_earned, played_at
+                    FROM scores
+                    WHERE save_id = ?
+                    ORDER BY score DESC, distance DESC, played_at ASC
+                    LIMIT ?;
+                    """,
+                    (int(save_id), int(limit))
+                )
+            else:
+                cursor.execute(
+                    """
+                    SELECT id, run_id, save_id, player_name, score, distance,
+                           asteroids_destroyed, ufos_destroyed, bosses_defeated,
+                           coins_earned, played_at
+                    FROM scores
+                    ORDER BY score DESC, distance DESC, played_at ASC
+                    LIMIT ?;
+                    """,
+                    (int(limit),)
+                )
+            return [dict(row) for row in cursor.fetchall()]
+        except sqlite3.Error:
+            return []
+        finally:
+            if conn:
+                conn.close()

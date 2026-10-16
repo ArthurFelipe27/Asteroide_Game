@@ -78,9 +78,9 @@ class UIManager:
     def draw_background(self, surface: pygame.Surface) -> None:
         surface.fill(COLOR_BG)
         for x, y, radius, brightness in self.stars:
-            pygame.draw.circle(
-                surface, (brightness, brightness, min(255, brightness + 15)), (x, y), radius
-            )
+            star_size = radius * 2
+            star_color = (brightness, brightness, min(255, brightness + 15))
+            pygame.draw.rect(surface, star_color, (x, y, star_size, star_size))
 
     def draw_notifications(self, surface: pygame.Surface, start_y: int = 118) -> None:
         for idx, notif in enumerate(self.notifications):

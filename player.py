@@ -1,6 +1,7 @@
 """
 Módulo da entidade Player (Nave Espacial controlada pelo jogador).
-Integrada com Escudo Recarregável, Armamento, Vida Extra e Poder Sônico.
+Renderiza o sprite em pixel art (Nave.jpg) mantendo física inercial,
+rotação sem suavização, escudo, armas, vida extra e poder sônico.
 """
 
 import math
@@ -19,8 +20,10 @@ from settings import (
     COLOR_CYAN,
     COLOR_WHITE,
     COLOR_ORANGE,
-    COLOR_YELLOW
+    COLOR_YELLOW,
+    COLOR_PURPLE
 )
+from assets_manager import AssetManager
 from projectile import Projectile
 from shield import ShieldSystem
 from weapon import WeaponSystem
@@ -30,14 +33,14 @@ from shop import ShopManager
 
 
 class Player(pygame.sprite.Sprite):
-    """Representa a nave do jogador com propulsão, escudo, armas, vida extra e poder sônico."""
+    """Representa a nave do jogador com sprite em pixel art e subsistemas integrados."""
 
     def __init__(self) -> None:
         super().__init__()
         self.radius = PLAYER_RADIUS
         self.pos = pygame.Vector2(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2)
         self.velocity = pygame.Vector2(0, 0)
-        self.angle = -90.0
+        self.angle = -90.0  # Aponta para o topo inicialmente
         self.shoot_timer = 0.0
         self.is_thrusting = False
         self.alive_status = True
@@ -47,7 +50,11 @@ class Player(pygame.sprite.Sprite):
         self.extra_life = ExtraLifeSystem()
         self.sonic_power = SonicPowerSystem()
 
-        surface_size = 64
+        self.assets = AssetManager.get_instance()
+        # Tamanho visual proporcional à hitbox de raio 16 (diâmetro base 46px)
+        self.base_sprite = self.assets.get_sprite("player", target_diameter=46)
+
+        surface_size = 68
         self.image = pygame.Surface((surface_size, surface_size), pygame.SRCALPHA)
         self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
         self._render_ship()
@@ -78,6 +85,9 @@ class Player(pygame.sprite.Sprite):
 
         self.extra_life.reset(available_units=loadout["extra_life_units"])
         self.sonic_power.reset(unlocked=loadout["sonic_unlocked"])
+
+        if self.base_sprite is None:
+            self.base_sprite = self.assets.get_sprite("player", target_diameter=46)
 
         self._render_ship()
         self.rect.center = (round(self.pos.x), round(self.pos.y))
@@ -155,42 +165,72 @@ class Player(pygame.sprite.Sprite):
             self.extra_life.draw_invulnerability_effect(surface, self.pos, self.radius)
 
     def _render_ship(self) -> None:
-        self.image.fill((0, 0, 0, 0))
+        """
+        Renderiza o sprite em pixel art da nave (Nave.jpg) rotacionado sem suavização,
+        adicionando partículas pixeladas de pós-combustão nos propulsores duplos.
+        """
         if not self.alive_status:
+            self.image.fill((0, 0, 0, 0))
             return
 
-        center = pygame.Vector2(self.image.get_width() / 2, self.image.get_height() / 2)
+        if self.base_sprite is not None:
+            # Quantiza o ângulo em passos de 2 graus para estética autêntica de rotação arcade
+            snapped_angle = round(self.angle / 2.0) * 2.0
+            rotated_ship = pygame.transform.rotate(self.base_sprite, -snapped_angle)
+
+            canvas_w = max(68, rotated_ship.get_width() + 16)
+            canvas_h = max(68, rotated_ship.get_height() + 16)
+            self.image = pygame.Surface((canvas_w, canvas_h), pygame.SRCALPHA)
+            center = pygame.Vector2(canvas_w / 2.0, canvas_h / 2.0)
+
+            # Efeito extra de propulsão pixelada saindo dos dois motores traseiros durante movimento
+            if self.is_thrusting:
+                forward = self.forward_vector
+                right = forward.rotate(90)
+                for side in (-1, 1):
+                    nozzle = center - forward * 21 + right * (side * 8)
+                    jet_len = random.choice([4, 6, 8])
+                    jet_pos = nozzle - forward * jet_len
+                    pygame.draw.rect(
+                        self.image,
+                        COLOR_ORANGE,
+                        (round(jet_pos.x) - 3, round(jet_pos.y) - 3, 6, 6)
+                    )
+                    pygame.draw.rect(
+                        self.image,
+                        COLOR_YELLOW,
+                        (round(nozzle.x) - 2, round(nozzle.y) - 2, 4, 4)
+                    )
+
+            ship_rect = rotated_ship.get_rect(center=(round(center.x), round(center.y)))
+            self.image.blit(rotated_ship, ship_rect)
+
+            # Pequenos pontos luminosos de armamento nas pontas das asas para indicar nível II ou III
+            if self.weapon.level >= WeaponSystem.LEVEL_DOUBLE:
+                forward = self.forward_vector
+                right = forward.rotate(90)
+                badge_color = (
+                    COLOR_YELLOW
+                    if self.weapon.level == WeaponSystem.LEVEL_DOUBLE
+                    else COLOR_PURPLE
+                )
+                for side in (-1, 1):
+                    wing_tip = center + forward * 4 + right * (side * 15)
+                    pygame.draw.rect(
+                        self.image,
+                        badge_color,
+                        (round(wing_tip.x) - 2, round(wing_tip.y) - 2, 4, 4)
+                    )
+            return
+
+        # Fallback vetorial caso o ficheiro de imagem não seja encontrado
+        self.image = pygame.Surface((64, 64), pygame.SRCALPHA)
+        center = pygame.Vector2(32, 32)
         forward = self.forward_vector
         right = forward.rotate(90)
-
         nose = center + forward * 20
         rear_left = center - forward * 15 - right * 13
         rear_center = center - forward * 9
         rear_right = center - forward * 15 + right * 13
-
-        if self.is_thrusting:
-            flame_len = random.uniform(18.0, 27.0)
-            flame_tip = center - forward * flame_len
-            f_left = center - forward * 12 - right * 6
-            f_right = center - forward * 12 + right * 6
-            pygame.draw.polygon(self.image, COLOR_ORANGE, [f_left, flame_tip, f_right])
-            pygame.draw.polygon(
-                self.image, COLOR_YELLOW, [f_left, center - forward * (flame_len * 0.6), f_right]
-            )
-
-        hull_pts = [nose, rear_left, rear_center, rear_right]
-        pygame.draw.polygon(self.image, (15, 45, 70), hull_pts)
-
-        ship_color = COLOR_CYAN
-        if self.weapon.level == WeaponSystem.LEVEL_DOUBLE:
-            ship_color = COLOR_YELLOW
-        elif self.weapon.level == WeaponSystem.LEVEL_TRIPLE:
-            ship_color = (200, 100, 255)
-
-        pygame.draw.polygon(self.image, ship_color, hull_pts, 2)
-        pygame.draw.circle(
-            self.image,
-            COLOR_WHITE,
-            (round(center.x + forward.x * 4), round(center.y + forward.y * 4)),
-            3
-        )
+        pygame.draw.polygon(self.image, (40, 55, 80), [nose, rear_left, rear_center, rear_right])
+        pygame.draw.polygon(self.image, COLOR_ORANGE, [nose, rear_left, rear_center, rear_right], 2)

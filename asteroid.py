@@ -1,6 +1,7 @@
 """
 Módulo da entidade Asteroid e lógica de geração/fragmentação.
-Inclui animação de dissolução suave e flag 'is_destroyed' para colisões atômicas.
+Renderiza os sprites em pixel art correspondentes às categorias Grande, Médio e Pequeno,
+mantendo hitboxes circulares exatas, dissolução suave e flag 'is_destroyed'.
 """
 
 import math
@@ -13,13 +14,20 @@ from settings import (
     ASTEROID_CATEGORIES,
     SAFE_SPAWN_RADIUS
 )
+from assets_manager import AssetManager
 
 
 class Asteroid(pygame.sprite.Sprite):
     """
-    Representa um asteroide com formato poligonal único, categoria de tamanho,
-    velocidade independente, divisão e dissolução cinematográfica.
+    Representa um asteroide com sprite em pixel art correspondente à sua categoria,
+    rotação sem suavização, divisão em fragmentos e dissolução cinematográfica.
     """
+
+    CATEGORY_SPRITE_KEY = {
+        "large": "asteroid_large",
+        "medium": "asteroid_medium",
+        "small": "asteroid_small"
+    }
 
     def __init__(
         self,
@@ -49,7 +57,14 @@ class Asteroid(pygame.sprite.Sprite):
             self.velocity = pygame.Vector2(1, 0).rotate(angle) * speed
 
         self.angle = random.uniform(0, 360)
-        self.rotation_speed = random.uniform(-95.0, 95.0)
+        self.rotation_speed = random.uniform(-85.0, 85.0)
+
+        # Carrega do cache o sprite correspondente ao tamanho (diâmetro = 2 * radius)
+        assets = AssetManager.get_instance()
+        sprite_key = self.CATEGORY_SPRITE_KEY.get(category, "asteroid_large")
+        self.base_sprite = assets.get_sprite(
+            sprite_key, target_diameter=self.radius * 2, keep_aspect=True
+        )
         self.local_polygon = self._generate_irregular_polygon()
 
         self.dissolving = False
@@ -59,7 +74,7 @@ class Asteroid(pygame.sprite.Sprite):
         surface_size = int(self.radius * 2.8)
         self.image = pygame.Surface((surface_size, surface_size), pygame.SRCALPHA)
         self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
-        self._render_polygon()
+        self._render_asteroid()
 
     def start_dissolve(self, duration: float = 1.2) -> None:
         """Inicia a animação de desaparecimento suave do asteroide."""
@@ -80,16 +95,33 @@ class Asteroid(pygame.sprite.Sprite):
             vertices.append(pygame.Vector2(vx, vy))
         return vertices
 
-    def _render_polygon(self) -> None:
-        self.image.fill((0, 0, 0, 0))
-        scale = max(0.08, 1.0 - self.dissolve_progress) if self.dissolving else 1.0
+    def _render_asteroid(self) -> None:
+        """Renderiza o sprite pixel art rotacionado (ou fallback poligonal se ausente)."""
+        scale = max(0.10, 1.0 - self.dissolve_progress) if self.dissolving else 1.0
         alpha = max(0, int(255 * scale))
 
+        if self.base_sprite is not None:
+            working_sprite = self.base_sprite
+            if self.dissolving:
+                sw = max(4, int(working_sprite.get_width() * scale))
+                sh = max(4, int(working_sprite.get_height() * scale))
+                working_sprite = pygame.transform.scale(working_sprite, (sw, sh))
+
+            # Rotação em degraus discretos para manter a estética de arcade clássico
+            snapped_angle = round(self.angle / 3.0) * 3.0
+            rotated = pygame.transform.rotate(working_sprite, -snapped_angle)
+            if self.dissolving:
+                rotated.set_alpha(alpha)
+
+            self.image = rotated
+            return
+
+        # Fallback poligonal caso a imagem não esteja disponível
+        self.image.fill((0, 0, 0, 0))
         center = pygame.Vector2(self.image.get_width() / 2, self.image.get_height() / 2)
         transformed_points = [
             center + (vertex * scale).rotate(self.angle) for vertex in self.local_polygon
         ]
-
         fill_color = (
             max(20, self.color[0] // 4),
             max(20, self.color[1] // 4),
@@ -97,7 +129,6 @@ class Asteroid(pygame.sprite.Sprite):
             int(210 * scale)
         )
         stroke_color = (self.color[0], self.color[1], self.color[2], alpha)
-
         pygame.draw.polygon(self.image, fill_color, transformed_points)
         pygame.draw.polygon(self.image, stroke_color, transformed_points, 2)
 
@@ -127,8 +158,8 @@ class Asteroid(pygame.sprite.Sprite):
             self.pos.y = -margin
             self.prev_pos.y = self.pos.y
 
-        self._render_polygon()
-        self.rect.center = (round(self.pos.x), round(self.pos.y))
+        self._render_asteroid()
+        self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
 
     def split(self) -> List["Asteroid"]:
         next_cat = self.config["next_category"]

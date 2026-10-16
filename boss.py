@@ -1,8 +1,7 @@
 """
 Módulo da entidade AsteroidBoss (Chefe Especial aos 500m).
-Gerencia vida, fases de combate (Fase 1 > 50% HP, Fase 2 <= 50% HP),
-movimentação oscilatória, ataques de detritos e dano centralizado
-(projéteis do jogador e Poder Sônico).
+Renderiza o sprite em pixel art (Asteroide_Boss.jpg) preservando a entrada
+cinematográfica, as 2 fases de combate, os ataques de detritos e o dano centralizado.
 """
 
 import math
@@ -29,13 +28,14 @@ from settings import (
     COLOR_YELLOW,
     COLOR_WHITE
 )
+from assets_manager import AssetManager
 from boss_debris import BossDebris
 
 
 class AsteroidBoss(pygame.sprite.Sprite):
     """
-    Chefe colossal com 500 HP, geometria ameaçadora com núcleo incandescente,
-    duas fases de combate e lançamento de detritos contra o jogador.
+    Chefe colossal com 500 HP renderizado a partir de Asteroide_Boss.jpg,
+    com duas fases de combate e lançamento de detritos contra o jogador.
     """
 
     def __init__(self, max_health: int = BOSS_MAX_HEALTH) -> None:
@@ -57,19 +57,34 @@ class AsteroidBoss(pygame.sprite.Sprite):
 
         self.visual_scale = 0.35
         self.angle = 0.0
-        self.rotation_speed = 22.0
+        self.rotation_speed = 20.0
         self.damage_flash_timer = 0.0
         self.attack_timer = BOSS_PHASE1_ATTACK_INTERVAL
 
-        # Conjuntos para impedir dano duplicado do mesmo projétil ou da mesma onda sônica
         self.processed_projectile_ids: Set[int] = set()
         self.processed_sonic_tokens: Set[str] = set()
+
+        assets = AssetManager.get_instance()
+        self.base_diameter = self.radius * 2 + 8  # 184px
+        self.base_sprite = assets.get_sprite(
+            "boss", target_diameter=self.base_diameter, keep_aspect=True
+        )
+        self.flash_sprite = (
+            AssetManager.create_color_flash_surface(self.base_sprite, (255, 235, 200), 155)
+            if self.base_sprite is not None
+            else None
+        )
+        self.phase2_sprite = (
+            AssetManager.create_color_flash_surface(self.base_sprite, (255, 40, 40), 75)
+            if self.base_sprite is not None
+            else None
+        )
 
         self.local_vertices = self._generate_boss_geometry()
         self.surface_size = int(self.radius * 2.8)
         self.image = pygame.Surface((self.surface_size, self.surface_size), pygame.SRCALPHA)
-        self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
         self._render_boss()
+        self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
 
     def _generate_boss_geometry(self) -> List[pygame.Vector2]:
         vertices: List[pygame.Vector2] = []
@@ -92,13 +107,9 @@ class AsteroidBoss(pygame.sprite.Sprite):
         self.combat_active = True
         self.attack_timer = 1.1
         self._render_boss()
-        self.rect.center = (round(self.pos.x), round(self.pos.y))
+        self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
 
     def _apply_raw_damage(self, damage_amount: int, flash_duration: float = 0.12) -> bool:
-        """
-        Função interna centralizada de aplicação de dano ao Asteroid Boss.
-        Gerencia redução de HP, transição para Fase 2 (<= 50%) e estado de derrota.
-        """
         if self.defeated or not self.combat_active:
             return False
 
@@ -108,7 +119,7 @@ class AsteroidBoss(pygame.sprite.Sprite):
         if not self.phase2_triggered and self.health > 0 and self.health_ratio <= 0.50:
             self.phase = 2
             self.phase2_triggered = True
-            self.rotation_speed = 42.0
+            self.rotation_speed = 40.0
 
         if self.health <= 0:
             self.defeated = True
@@ -119,10 +130,6 @@ class AsteroidBoss(pygame.sprite.Sprite):
     def take_projectile_damage(
         self, projectile_obj: object, damage: int = BOSS_PROJECTILE_DAMAGE
     ) -> bool:
-        """
-        Aplica dano de um projétil do jogador garantindo que o mesmo projétil
-        nunca cause dano duas vezes e que projéteis inimigos sejam ignorados.
-        """
         if self.defeated or not self.combat_active:
             return False
 
@@ -139,10 +146,6 @@ class AsteroidBoss(pygame.sprite.Sprite):
     def take_sonic_damage(
         self, activation_token: str, damage: int = SONIC_BOSS_DAMAGE
     ) -> bool:
-        """
-        Aplica o dano do Poder Sônico (100 HP por padrão) uma única vez por ativação.
-        Usa a mesma rotina centralizada de dano (_apply_raw_damage).
-        """
         if self.defeated or not self.combat_active or not activation_token:
             return False
 
@@ -165,7 +168,7 @@ class AsteroidBoss(pygame.sprite.Sprite):
 
         if not self.combat_active or self.defeated:
             self._render_boss()
-            self.rect.center = (round(self.pos.x), round(self.pos.y))
+            self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
             return []
 
         self.oscillation_time += dt
@@ -185,7 +188,7 @@ class AsteroidBoss(pygame.sprite.Sprite):
         self.pos.y = self.target_y + math.sin(self.oscillation_time * 2.1) * vert_amp
 
         self._render_boss()
-        self.rect.center = (round(self.pos.x), round(self.pos.y))
+        self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
 
         spawned_debris: List[BossDebris] = []
         self.attack_timer -= dt
@@ -240,35 +243,31 @@ class AsteroidBoss(pygame.sprite.Sprite):
         return salvo
 
     def _render_boss(self) -> None:
-        self.image.fill((0, 0, 0, 0))
+        """Renderiza o sprite em pixel art Asteroide_Boss.jpg com escala, rotação e fases."""
+        scale = max(0.20, self.visual_scale)
+
+        if self.base_sprite is not None:
+            if self.damage_flash_timer > 0.0 and self.flash_sprite is not None:
+                source = self.flash_sprite
+            elif self.phase == 2 and self.phase2_sprite is not None:
+                source = self.phase2_sprite
+            else:
+                source = self.base_sprite
+
+            if abs(scale - 1.0) > 0.02:
+                sw = max(16, int(source.get_width() * scale))
+                sh = max(16, int(source.get_height() * scale))
+                source = pygame.transform.scale(source, (sw, sh))
+
+            snapped_angle = round(self.angle / 3.0) * 3.0
+            self.image = pygame.transform.rotate(source, -snapped_angle)
+            return
+
+        # Fallback poligonal caso o ficheiro não esteja presente
+        self.image = pygame.Surface((self.surface_size, self.surface_size), pygame.SRCALPHA)
         center = pygame.Vector2(self.surface_size / 2, self.surface_size / 2)
-        scale = max(0.2, self.visual_scale)
-
         pts = [center + (v * scale).rotate(self.angle) for v in self.local_vertices]
-
-        if self.damage_flash_timer > 0.0:
-            hull_color = (230, 190, 190)
-            border_color = COLOR_WHITE
-        elif self.phase == 2:
-            hull_color = (75, 22, 32)
-            border_color = COLOR_RED
-        else:
-            hull_color = (58, 42, 52)
-            border_color = COLOR_ORANGE
-
+        hull_color = (230, 190, 190) if self.damage_flash_timer > 0.0 else (75, 22, 32)
+        border_color = COLOR_WHITE if self.damage_flash_timer > 0.0 else COLOR_RED
         pygame.draw.polygon(self.image, hull_color, pts)
-
-        fissure_color = COLOR_YELLOW if self.phase == 2 else COLOR_ORANGE
-        for i in range(0, len(pts), 3):
-            pygame.draw.line(self.image, fissure_color, center, pts[i], 2)
-
         pygame.draw.polygon(self.image, border_color, pts, 3)
-
-        core_r = max(4, int(22 * scale))
-        core_color = COLOR_CRIMSON if self.phase == 2 else COLOR_ORANGE
-        pygame.draw.circle(
-            self.image, core_color, (round(center.x), round(center.y)), core_r
-        )
-        pygame.draw.circle(
-            self.image, COLOR_YELLOW, (round(center.x), round(center.y)), max(2, core_r // 2)
-        )

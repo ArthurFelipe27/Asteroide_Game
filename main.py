@@ -115,8 +115,11 @@ class Particle:
         return self.age < self.lifetime
 
     def draw(self, surface: pygame.Surface) -> None:
-        pygame.draw.circle(
-            surface, self.color, (round(self.pos.x), round(self.pos.y)), self.radius
+        size = self.radius * 2
+        pygame.draw.rect(
+            surface,
+            self.color,
+            (round(self.pos.x) - self.radius, round(self.pos.y) - self.radius, size, size)
         )
 
 
@@ -226,6 +229,8 @@ class AsteroidsGame:
         pygame.init()
         self.screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
         pygame.display.set_caption(TITLE)
+        from assets_manager import AssetManager
+        AssetManager.get_instance().preload_all()
         self.clock = pygame.time.Clock()
 
         self.db = DatabaseManager()

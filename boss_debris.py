@@ -1,5 +1,6 @@
 """
 Módulo da entidade BossDebris (Detritos lançados pelo Asteroid Boss).
+Utiliza sprite em pixel art derivado da textura vulcânica do Boss.
 """
 
 import math
@@ -13,15 +14,14 @@ from settings import (
     BOSS_DEBRIS_SPEED_MIN,
     BOSS_DEBRIS_SPEED_MAX,
     COLOR_ORANGE,
-    COLOR_RED,
     COLOR_YELLOW
 )
+from assets_manager import AssetManager
 
 
 class BossDebris(pygame.sprite.Sprite):
     """
     Fragmento vulcânico lançado pelo Asteroid Boss na direção da nave.
-    Possui formato poligonal irregular, rotação própria e rastro incandescente.
     """
 
     def __init__(
@@ -50,13 +50,18 @@ class BossDebris(pygame.sprite.Sprite):
 
         self.angle = random.uniform(0, 360)
         self.rotation_speed = random.uniform(-180.0, 180.0)
-        self.local_vertices = self._create_polygon()
         self.trail: List[pygame.Vector2] = []
+
+        assets = AssetManager.get_instance()
+        self.base_sprite = assets.get_sprite(
+            "boss", target_diameter=self.radius * 2 + 2, keep_aspect=True
+        )
+        self.local_vertices = self._create_polygon()
 
         size = self.radius * 3
         self.image = pygame.Surface((size, size), pygame.SRCALPHA)
-        self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
         self._render_debris()
+        self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
 
     def _create_polygon(self) -> List[pygame.Vector2]:
         pts: List[pygame.Vector2] = []
@@ -68,15 +73,17 @@ class BossDebris(pygame.sprite.Sprite):
         return pts
 
     def _render_debris(self) -> None:
+        if self.base_sprite is not None:
+            snapped = round(self.angle / 6.0) * 6.0
+            self.image = pygame.transform.rotate(self.base_sprite, -snapped)
+            return
+
         self.image.fill((0, 0, 0, 0))
         center = pygame.Vector2(self.image.get_width() / 2, self.image.get_height() / 2)
         pts = [center + v.rotate(self.angle) for v in self.local_vertices]
-
         pygame.draw.polygon(self.image, (85, 35, 25), pts)
         pygame.draw.polygon(self.image, COLOR_ORANGE, pts, 2)
-        pygame.draw.circle(
-            self.image, COLOR_YELLOW, (round(center.x), round(center.y)), 2
-        )
+        pygame.draw.circle(self.image, COLOR_YELLOW, (round(center.x), round(center.y)), 2)
 
     def update(self, dt: float) -> None:
         self.trail.append(pygame.Vector2(self.pos))
@@ -97,4 +104,4 @@ class BossDebris(pygame.sprite.Sprite):
             return
 
         self._render_debris()
-        self.rect.center = (round(self.pos.x), round(self.pos.y))
+        self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))

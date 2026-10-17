@@ -44,3 +44,34 @@ Arquivos de IDEs e Editores
 *.swo
 .DS_Store
 Thumbs.db
+
+# Python bytecode e caches de ambiente
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+ENV/
+env/
+
+# Banco de dados e logs locais
+data/*.db
+data/*.db-shm
+data/*.db-wal
+*.db
+*.sqlite3
+
+# Configurações de usuário e preferências de áudio locais
+config/
+
+# Recursos pesados (Áudios MP3 e Capas/Slides de Campanha)
+assets/sounds/**/*.mp3
+assets/sprites/campaign/**/*.jpg
+assets/sprites/campaign/**/*.png
+
+# Diretórios de IDEs e editores
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store

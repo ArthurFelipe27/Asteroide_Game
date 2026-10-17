@@ -1,10 +1,10 @@
 """
-Controlador principal de estados, simulação e renderização (game.py).
-Integra Seleção de Fases da Campanha (Prólogo), Introdução Narrativa de 7 Slides,
-Tela de Controles no Lobby, Superaquecimento de Armas e Boss 1500 HP.
+Controlador principal de estados, simulação, áudio e renderização (game.py).
+Integra Configurações de Áudio (0-10), Trilha do Lobby (Waiting_for_the_Burn.mp3),
+Modal de Créditos (Tutu), Trilha do Prólogo (Gravity_of_the_Titan.mp3),
+Campanha de 7 Slides, Superaquecimento e Boss de 1500 HP.
 """
 
-import array
 import math
 import random
 import sys
@@ -27,6 +27,8 @@ from asteroids.core.settings import (
     BOSS_TRIGGER_DISTANCE,
     BOSS_REWARD_POINTS,
     BOSS_REWARD_COINS,
+    LOBBY_MUSIC_TITLE,
+    LOBBY_MUSIC_AUTHOR,
     COLOR_ORANGE,
     COLOR_YELLOW,
     COLOR_GOLD,
@@ -37,6 +39,8 @@ from asteroids.core.settings import (
     COLOR_PURPLE
 )
 from asteroids.core.assets_manager import AssetManager
+from asteroids.core.audio_settings import AudioSettings
+from asteroids.core.audio_manager import AudioManager
 from asteroids.database.repository import DatabaseManager
 from asteroids.systems.save_manager import SaveManager
 from asteroids.systems.scoring import ScoreManager
@@ -50,6 +54,7 @@ from asteroids.ui.shop import ShopManager
 from asteroids.ui.boss_intro import BossIntroSequence
 from asteroids.ui.victory import VictorySequence
 from asteroids.ui.story_intro import StoryIntroController
+from asteroids.ui.music_notification import MusicCreditModal
 from asteroids.ui.hud import UIManager
 from asteroids.entities.coin import Coin, CoinSpawner
 from asteroids.entities.player import Player
@@ -91,85 +96,8 @@ class Particle:
         )
 
 
-class SoundEffects:
-    """Sintetiza efeitos sonoros procedurais em memória."""
-
-    def __init__(self) -> None:
-        self.enabled = False
-        try:
-            pygame.mixer.init(frequency=22050, size=-16, channels=1, buffer=512)
-            self.laser = self._tone(780, 180, 0.08)
-            self.ufo_laser = self._tone(420, 210, 0.11)
-            self.explosion = self._noise(0.22)
-            self.powerup = self._tone(350, 880, 0.16)
-            self.coin = self._tone(580, 1180, 0.10)
-            self.shield_hit = self._tone(160, 60, 0.28)
-            self.boss_alert = self._tone(140, 290, 0.45)
-            self.sonic_wave = self._tone(220, 920, 0.35)
-            self.extra_life = self._tone(320, 1040, 0.32)
-            self.overheat = self._tone(240, 95, 0.25)
-            self.enabled = True
-        except pygame.error:
-            self.enabled = False
-
-    def _tone(self, f_start: float, f_end: float, dur: float):
-        n = int(22050 * dur)
-        buf = array.array("h")
-        for i in range(n):
-            t = i / 22050
-            f = f_start + (f_end - f_start) * (i / n)
-            val = int(8500 * math.sin(2.0 * math.pi * f * t))
-            buf.append(val)
-        return pygame.mixer.Sound(buffer=buf)
-
-    def _noise(self, dur: float):
-        n = int(22050 * dur)
-        buf = array.array("h")
-        for i in range(n):
-            envelope = 1.0 - (i / n)
-            val = int(random.uniform(-11000, 11000) * envelope)
-            buf.append(val)
-        return pygame.mixer.Sound(buffer=buf)
-
-    def play_laser(self):
-        if self.enabled:
-            self.laser.play()
-
-    def play_ufo_laser(self):
-        if self.enabled:
-            self.ufo_laser.play()
-
-    def play_explosion(self):
-        if self.enabled:
-            self.explosion.play()
-
-    def play_powerup(self):
-        if self.enabled:
-            self.powerup.play()
-
-    def play_coin(self):
-        if self.enabled:
-            self.coin.play()
-
-    def play_shield_hit(self):
-        if self.enabled:
-            self.shield_hit.play()
-
-    def play_boss_alert(self):
-        if self.enabled:
-            self.boss_alert.play()
-
-    def play_sonic_wave(self):
-        if self.enabled:
-            self.sonic_wave.play()
-
-    def play_extra_life(self):
-        if self.enabled:
-            self.extra_life.play()
-
-    def play_overheat(self):
-        if self.enabled:
-            self.overheat.play()
+# Alias de compatibilidade retroativa
+SoundEffects = AudioManager
 
 
 class AsteroidsGame:
@@ -183,7 +111,8 @@ class AsteroidsGame:
         "5. LOJA DE MELHORIAS",
         "6. RANKING (TOP 10)",
         "7. COMO JOGAR / CONTROLES",
-        "8. SAIR"
+        "8. CONFIGURAÇÕES DE ÁUDIO",
+        "9. SAIR"
     ]
 
     ACTIVE_SIMULATION_STATES = (
@@ -192,6 +121,17 @@ class AsteroidsGame:
         "BOSS_FIGHT",
         "BOSS_DEFEATED",
         "VICTORY"
+    )
+
+    LOBBY_GROUP_STATES = (
+        "MENU",
+        "AUDIO_SETTINGS",
+        "CONTROLS",
+        "SAVE_SLOTS",
+        "CREATE_SAVE",
+        "SHOP",
+        "HIGH_SCORES",
+        "PHASE_SELECT"
     )
 
     def __init__(self) -> None:
@@ -209,11 +149,17 @@ class AsteroidsGame:
         self.story_intro = StoryIntroController()
         self.scoring = ScoreManager()
         self.ui = UIManager()
-        self.sfx = SoundEffects()
+
+        self.audio_settings = AudioSettings()
+        self.audio_manager = AudioManager(self.audio_settings)
+        self.sfx = self.audio_manager
+        self.music_modal = MusicCreditModal()
 
         self.state = "MENU"
         self.state_before_pause = "PLAYING"
+        self.previous_menu_state = "MENU"
         self.menu_index = 0
+        self.audio_cursor_index = 0
         self.slot_cursor_index = 0
         self.confirm_delete_slot: Optional[int] = None
         self.create_target_slot: int = 1
@@ -252,25 +198,47 @@ class AsteroidsGame:
 
         if not self.save_manager.has_any_save():
             self._open_create_save_screen(1)
+        else:
+            self._activate_lobby_music_if_needed()
+
+    def _activate_lobby_music_if_needed(self, force_restart: bool = False) -> None:
+        """
+        Garante a reprodução da música do lobby (Waiting_for_the_Burn.mp3).
+        Exibe o modal de créditos ('WAITING FOR THE BURN' - 'Tutu') somente
+        quando a faixa efetivamente inicia uma nova sessão de reprodução.
+        """
+        started_new = self.audio_manager.ensure_lobby_music(force_restart=force_restart)
+        if started_new:
+            self.music_modal.trigger(LOBBY_MUSIC_TITLE, LOBBY_MUSIC_AUTHOR)
+
+    def return_to_lobby(self) -> None:
+        """Retorna ao lobby principal e reativa a música do lobby se necessário."""
+        self.state = "MENU"
+        self._activate_lobby_music_if_needed()
 
     def _open_create_save_screen(self, slot_number: int) -> None:
         self.create_target_slot = slot_number
         self.typed_profile_name = f"Piloto {slot_number}"
         self.state = "CREATE_SAVE"
+        self._activate_lobby_music_if_needed()
 
     def open_controls_screen(self) -> None:
-        """Abre a tela de controles básicos no lobby sem iniciar partida."""
         self.state = "CONTROLS"
 
     def close_controls_screen(self) -> None:
-        """Fecha a tela de controles e retorna ao lobby principal."""
         self.state = "MENU"
 
+    def open_audio_settings_screen(self, origin_state: str = "MENU") -> None:
+        """Abre a tela de configurações de áudio preservando a música atual."""
+        self.previous_menu_state = origin_state
+        self.audio_cursor_index = 0
+        self.state = "AUDIO_SETTINGS"
+
+    def close_audio_settings_screen(self) -> None:
+        """Fecha a tela de configurações de áudio e retorna ao menu anterior."""
+        self.state = self.previous_menu_state
+
     def open_phase_select_screen(self) -> None:
-        """
-        Encaminha o jogador para a tela de seleção de fases da campanha,
-        garantindo que exista um slot de salvamento ativo.
-        """
         if not self.save_manager.has_active_save():
             empty_slot = self.save_manager.get_first_empty_slot_number()
             if empty_slot is not None:
@@ -287,22 +255,24 @@ class AsteroidsGame:
         self, phase: Optional[CampaignPhase] = None
     ) -> bool:
         """
-        Seleciona a fase (ex: Prólogo) e inicia sua introdução narrativa de 7 slides.
-        Durante a narrativa, a simulação de combate permanece inativa.
+        Seleciona a fase (Prólogo), interrompe a música do lobby e inicia os 7 slides
+        narrativos (a música Gravity_of_the_Titan.mp3 só começa quando o gameplay inicia).
         """
         target_phase = phase or self.campaign_manager.get_selected_phase()
         if target_phase is None or not target_phase.available:
             return False
 
         self.current_phase_id = target_phase.phase_id
+        self.music_modal.clear()
+        self.audio_manager.stop_music()
         self.story_intro.start(target_phase)
         self.state = "STORY_INTRO"
         return True
 
     def start_new_game(self) -> None:
         """
-        Inicializa efetivamente a partida da fase selecionada, aplicando
-        as melhorias permanentes e o inventário do save ativo.
+        Inicializa o gameplay da fase selecionada e inicia a música da fase
+        (Gravity_of_the_Titan.mp3 para o Prólogo).
         """
         if not self.save_manager.has_active_save():
             empty_slot = self.save_manager.get_first_empty_slot_number()
@@ -348,6 +318,9 @@ class AsteroidsGame:
 
         for _ in range(4):
             self.asteroids_group.add(spawn_edge_asteroid(self.player.pos, 0.0))
+
+        self.music_modal.clear()
+        self.audio_manager.start_phase_music(self.current_phase_id, force_restart=True)
 
         self.state = "PLAYING"
         self.state_before_pause = "PLAYING"
@@ -461,6 +434,8 @@ class AsteroidsGame:
 
             if self.state == "MENU":
                 self._handle_menu_events(event)
+            elif self.state == "AUDIO_SETTINGS":
+                self._handle_audio_settings_events(event)
             elif self.state == "PHASE_SELECT":
                 self._handle_phase_select_events(event)
             elif self.state == "STORY_INTRO":
@@ -490,9 +465,10 @@ class AsteroidsGame:
             self.menu_index = (self.menu_index + 1) % total_opts
         elif event.key in (pygame.K_c, pygame.K_F1):
             self.open_controls_screen()
+        elif event.key == pygame.K_v:
+            self.open_audio_settings_screen("MENU")
         elif event.key == pygame.K_RETURN:
             if self.menu_index in (0, 1):
-                # Encaminha para a Seleção de Fases (Prólogo) em vez de iniciar direto
                 self.open_phase_select_screen()
             elif self.menu_index == 2:
                 self.confirm_delete_slot = None
@@ -518,7 +494,44 @@ class AsteroidsGame:
             elif self.menu_index == 6:
                 self.open_controls_screen()
             elif self.menu_index == 7:
+                self.open_audio_settings_screen("MENU")
+            elif self.menu_index == 8:
                 self.quit_game()
+
+    def _handle_audio_settings_events(self, event: pygame.event.Event) -> None:
+        if event.key == pygame.K_UP:
+            self.audio_cursor_index = (self.audio_cursor_index - 1) % 4
+        elif event.key == pygame.K_DOWN:
+            self.audio_cursor_index = (self.audio_cursor_index + 1) % 4
+        elif event.key in (pygame.K_LEFT, pygame.K_a, pygame.K_MINUS):
+            self._adjust_selected_audio_control(-1)
+        elif event.key in (pygame.K_RIGHT, pygame.K_d, pygame.K_PLUS, pygame.K_EQUALS):
+            self._adjust_selected_audio_control(1)
+        elif event.key == pygame.K_RETURN:
+            if self.audio_cursor_index == 3:
+                self.close_audio_settings_screen()
+        elif event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
+            self.close_audio_settings_screen()
+
+    def _adjust_selected_audio_control(self, delta: int) -> None:
+        """Altera em passos inteiros (0 a 10) o controle de áudio selecionado."""
+        if self.audio_cursor_index == 0:
+            new_val = self.audio_manager.set_music_volume_level(
+                self.audio_settings.music_volume + delta
+            )
+            self.ui.notify(f"VOLUME DE MÚSICA: {new_val}/10", COLOR_CYAN, 1.4)
+        elif self.audio_cursor_index == 1:
+            new_val = self.audio_manager.set_shot_volume_level(
+                self.audio_settings.shot_volume + delta
+            )
+            self.sfx.play_laser()
+            self.ui.notify(f"VOLUME DE TIROS: {new_val}/10", COLOR_YELLOW, 1.4)
+        elif self.audio_cursor_index == 2:
+            new_val = self.audio_manager.set_impact_volume_level(
+                self.audio_settings.impact_volume + delta
+            )
+            self.sfx.play_explosion()
+            self.ui.notify(f"VOLUME DE IMPACTOS: {new_val}/10", COLOR_ORANGE, 1.4)
 
     def _handle_phase_select_events(self, event: pygame.event.Event) -> None:
         if event.key in (pygame.K_LEFT, pygame.K_UP):
@@ -528,7 +541,7 @@ class AsteroidsGame:
         elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
             self.select_phase_and_start_intro()
         elif event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE, pygame.K_m):
-            self.state = "MENU"
+            self.return_to_lobby()
 
     def _handle_story_intro_events(self, event: pygame.event.Event) -> None:
         if event.key in (pygame.K_RETURN, pygame.K_SPACE):
@@ -572,7 +585,7 @@ class AsteroidsGame:
                     f"Save {slot_num} ({current_slot_data['player_name']}) carregado!",
                     COLOR_GREEN
                 )
-                self.state = "MENU"
+                self.return_to_lobby()
         elif event.key in (pygame.K_x, pygame.K_DELETE):
             if current_slot_data is not None:
                 self.confirm_delete_slot = slot_num
@@ -583,7 +596,7 @@ class AsteroidsGame:
                 self.save_manager.select_slot(slot_num)
                 self.state = "SHOP"
         elif event.key == pygame.K_ESCAPE:
-            self.state = "MENU"
+            self.return_to_lobby()
 
     def _handle_create_save_events(self, event: pygame.event.Event) -> None:
         if event.key == pygame.K_ESCAPE:
@@ -596,15 +609,14 @@ class AsteroidsGame:
             )
             self.ui.notify(msg, COLOR_GREEN if ok else COLOR_RED)
             if ok:
-                # Retorna ao menu principal após criar o save (sem iniciar partida automaticamente)
-                self.state = "MENU"
+                self.return_to_lobby()
         else:
             if len(self.typed_profile_name) < 16 and event.unicode.isprintable():
                 self.typed_profile_name += event.unicode
 
     def _handle_shop_events(self, event: pygame.event.Event) -> None:
         if not self.save_manager.has_active_save():
-            self.state = "MENU"
+            self.return_to_lobby()
             return
 
         save_id = int(self.save_manager.active_profile["id"])
@@ -624,12 +636,13 @@ class AsteroidsGame:
             else:
                 self.ui.notify(msg, COLOR_RED)
         elif event.key in (pygame.K_ESCAPE, pygame.K_m):
-            self.state = "MENU"
+            self.return_to_lobby()
 
     def _handle_active_gameplay_events(self, event: pygame.event.Event) -> None:
         if event.key in (pygame.K_ESCAPE, pygame.K_p):
             self.state_before_pause = self.state
             self.state = "PAUSED"
+            self.audio_manager.pause_music()
         elif event.key == pygame.K_SPACE and self.state != "BOSS_INTRO":
             self._fire_player_weapon()
         elif event.key == pygame.K_q and self.state in ("PLAYING", "BOSS_FIGHT"):
@@ -638,12 +651,13 @@ class AsteroidsGame:
     def _handle_paused_events(self, event: pygame.event.Event) -> None:
         if event.key in (pygame.K_ESCAPE, pygame.K_p):
             self.state = self.state_before_pause
+            self.audio_manager.resume_music()
         elif event.key == pygame.K_r:
             self._commit_partial_session_coins()
             self.start_new_game()
         elif event.key == pygame.K_m:
             self._commit_partial_session_coins()
-            self.state = "MENU"
+            self.return_to_lobby()
 
     def _handle_game_over_events(self, event: pygame.event.Event) -> None:
         if event.key in (pygame.K_RETURN, pygame.K_r):
@@ -651,11 +665,13 @@ class AsteroidsGame:
         elif event.key == pygame.K_l:
             self.save_manager.refresh_active_profile()
             self.state = "SHOP"
+            self._activate_lobby_music_if_needed()
         elif event.key == pygame.K_h:
             self._refresh_ranking_cache()
             self.state = "HIGH_SCORES"
+            self._activate_lobby_music_if_needed()
         elif event.key == pygame.K_m:
-            self.state = "MENU"
+            self.return_to_lobby()
         elif event.key == pygame.K_ESCAPE:
             self.quit_game()
 
@@ -664,7 +680,7 @@ class AsteroidsGame:
             self.ranking_only_active_save = not self.ranking_only_active_save
             self._refresh_ranking_cache()
         elif event.key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_m):
-            self.state = "MENU"
+            self.return_to_lobby()
 
     def _start_boss_encounter(self) -> None:
         self.boss_encounter_triggered = True
@@ -714,6 +730,7 @@ class AsteroidsGame:
     def update_simulation(self, dt: float) -> None:
         self.particles = [p for p in self.particles if p.update(dt)]
         self.ui.update_notifications(dt)
+        self.music_modal.update(dt)
 
         if self.state == "STORY_INTRO":
             self.story_intro.update(dt)
@@ -1102,6 +1119,13 @@ class AsteroidsGame:
                 self.MENU_OPTIONS
             )
 
+        elif self.state == "AUDIO_SETTINGS":
+            self.ui.draw_audio_settings_screen(
+                scene_surface,
+                self.audio_settings,
+                self.audio_cursor_index
+            )
+
         elif self.state == "PHASE_SELECT":
             self.ui.draw_phase_select_screen(
                 scene_surface,
@@ -1238,6 +1262,10 @@ class AsteroidsGame:
             else:
                 label = "Ranking Geral (Todos os Perfis)"
             self.ui.draw_high_scores(scene_surface, self.top_scores_cache, label)
+
+        # Exibe o modal de créditos musicais nos estados de Lobby/Menus se ativo
+        if self.state in self.LOBBY_GROUP_STATES:
+            self.ui.draw_music_credit_modal(scene_surface, self.music_modal)
 
         shake_offset = (
             self.boss_intro.screen_shake_offset if self.state == "BOSS_INTRO" else (0, 0)

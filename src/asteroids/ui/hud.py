@@ -33,6 +33,8 @@ from asteroids.entities.sonic_power import SonicPowerSystem
 from asteroids.entities.boss import AsteroidBoss
 from asteroids.systems.campaign_manager import CampaignPhase
 from asteroids.ui.story_intro import StoryIntroController, wrap_text_lines
+from asteroids.core.audio_settings import AudioSettings
+from asteroids.ui.music_notification import MusicCreditModal
 
 
 class Notification:
@@ -662,6 +664,140 @@ class UIManager:
         back_surf = self.font_hud.render(back_txt, True, COLOR_GREEN)
         surface.blit(back_surf, back_surf.get_rect(center=btn_rect.center))
 
+    def draw_audio_settings_screen(
+        self,
+        surface: pygame.Surface,
+        audio_settings: AudioSettings,
+        selected_row: int
+    ) -> None:
+        """
+        Renderiza a tela 'CONFIGURAÇÕES DE ÁUDIO' com três controles independentes
+        de 11 posições discretas (0 a 10): Música, Tiros e Impactos, mais o botão Voltar.
+        """
+        title_surf = self.font_title.render("CONFIGURAÇÕES DE ÁUDIO", True, COLOR_CYAN)
+        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 65)))
+
+        sub_surf = self.font_body.render(
+            "Ajuste os volumes de forma independente (0 = Silencioso | 10 = Máximo):",
+            True,
+            COLOR_GRAY
+        )
+        surface.blit(sub_surf, sub_surf.get_rect(center=(SCREEN_WIDTH // 2, 112)))
+
+        controls_data = [
+            (
+                "MÚSICA",
+                audio_settings.music_volume,
+                "Trilha sonora do lobby (Waiting for the Burn) e das fases (Gravity of the Titan)."
+            ),
+            (
+                "TIROS",
+                audio_settings.shot_volume,
+                "Disparos simples, duplos e triplos da nave do jogador."
+            ),
+            (
+                "IMPACTOS",
+                audio_settings.impact_volume,
+                "Colisões, explosões de asteroides, impactos no escudo e onda sônica."
+            )
+        ]
+
+        for idx, (label, level, desc) in enumerate(controls_data):
+            is_sel = idx == selected_row
+            card_rect = pygame.Rect(95, 148 + idx * 135, SCREEN_WIDTH - 190, 118)
+            bg_color = (24, 32, 54) if is_sel else (15, 20, 34)
+            border_color = COLOR_GOLD if is_sel else COLOR_DARK_GRAY
+
+            pygame.draw.rect(surface, bg_color, card_rect, border_radius=10)
+            pygame.draw.rect(surface, border_color, card_rect, width=2, border_radius=10)
+
+            prefix = ">> " if is_sel else "   "
+            header_color = COLOR_YELLOW if is_sel else COLOR_WHITE
+            h_surf = self.font_subtitle.render(
+                f"{prefix}{label}: {level}/10", True, header_color
+            )
+            surface.blit(h_surf, (card_rect.x + 22, card_rect.y + 16))
+
+            status_txt = "SILENCIADO (MUDO)" if level == 0 else f"VOLUME ATIVO ({level * 10}%)"
+            status_col = COLOR_RED if level == 0 else COLOR_GREEN
+            st_surf = self.font_hud.render(status_txt, True, status_col)
+            surface.blit(st_surf, (card_rect.right - 255, card_rect.y + 18))
+
+            # Slider discreto em Pixel Art com 10 blocos visuais + marcadores [-] e [+]
+            minus_surf = self.font_subtitle.render("[-]", True, COLOR_CYAN if is_sel else COLOR_GRAY)
+            surface.blit(minus_surf, (card_rect.x + 28, card_rect.y + 52))
+
+            bar_start_x = card_rect.x + 84
+            bar_y = card_rect.y + 54
+            seg_w = 26
+            seg_h = 20
+            seg_gap = 6
+
+            for step in range(1, 11):
+                seg_rect = pygame.Rect(
+                    bar_start_x + (step - 1) * (seg_w + seg_gap),
+                    bar_y,
+                    seg_w,
+                    seg_h
+                )
+                if step <= level:
+                    fill_col = (
+                        COLOR_GREEN if step <= 4 else (COLOR_YELLOW if step <= 8 else COLOR_ORANGE)
+                    )
+                    pygame.draw.rect(surface, fill_col, seg_rect, border_radius=3)
+                    pygame.draw.rect(surface, COLOR_WHITE, seg_rect, width=1, border_radius=3)
+                else:
+                    pygame.draw.rect(surface, (28, 34, 48), seg_rect, border_radius=3)
+                    pygame.draw.rect(surface, COLOR_DARK_GRAY, seg_rect, width=1, border_radius=3)
+
+            plus_surf = self.font_subtitle.render(
+                "[+]",
+                True,
+                COLOR_CYAN if is_sel else COLOR_GRAY
+            )
+            surface.blit(plus_surf, (bar_start_x + 10 * (seg_w + seg_gap) + 8, card_rect.y + 52))
+
+            desc_surf = self.font_small.render(desc, True, COLOR_GRAY)
+            surface.blit(desc_surf, (card_rect.x + 28, card_rect.y + 88))
+
+        # Linha 3: Botão para Voltar ao Menu Anterior
+        is_back_sel = selected_row == 3
+        btn_rect = pygame.Rect(SCREEN_WIDTH // 2 - 250, 568, 500, 50)
+        pygame.draw.rect(
+            surface,
+            (22, 54, 38) if is_back_sel else (16, 24, 36),
+            btn_rect,
+            border_radius=8
+        )
+        pygame.draw.rect(
+            surface,
+            COLOR_GREEN if is_back_sel else COLOR_DARK_GRAY,
+            btn_rect,
+            width=2,
+            border_radius=8
+        )
+        btn_label = ">> VOLTAR AO MENU ANTERIOR (ENTER / ESC) <<" if is_back_sel else "VOLTAR AO MENU ANTERIOR (ESC)"
+        btn_surf = self.font_hud.render(
+            btn_label, True, COLOR_GREEN if is_back_sel else COLOR_WHITE
+        )
+        surface.blit(btn_surf, btn_surf.get_rect(center=btn_rect.center))
+
+        footer = (
+            "[SETAS CIMA/BAIXO] Escolher Controle  |  "
+            "[SETAS ESQ/DIR ou A/D] Ajustar Volume (0 a 10)  |  [ESC] Voltar"
+        )
+        surface.blit(
+            self.font_small.render(footer, True, COLOR_GREEN),
+            self.font_small.render(footer, True, COLOR_GREEN).get_rect(center=(SCREEN_WIDTH // 2, 704))
+        )
+        self.draw_notifications(surface, start_y=645)
+
+    def draw_music_credit_modal(
+        self, surface: pygame.Surface, modal: MusicCreditModal
+    ) -> None:
+        """Renderiza o modal não-bloqueante de créditos da música do lobby, se ativo."""
+        modal.draw(surface, self.font_hud, self.font_body, self.font_small)
+
     # =========================================================================
     # SAVES E LOJA
     # =========================================================================
@@ -1003,3 +1139,5 @@ class UIManager:
 
         back = self.font_body.render("Pressione [ESC], [ENTER] ou [M] para voltar", True, COLOR_GREEN)
         surface.blit(back, back.get_rect(center=(SCREEN_WIDTH // 2, 675)))
+
+        

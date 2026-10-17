@@ -267,3 +267,20 @@ BOSS_PHASE2_DEBRIS_COUNT = 4
 BOSS_REWARD_POINTS = 500
 BOSS_REWARD_COINS = 100
 BOSS_REWARD_EVENT_KEY = "boss_defeated"
+
+# =====================================================================
+# CONFIGURAÇÕES DE ÁUDIO E TRILHA SONORA
+# =====================================================================
+
+DEFAULT_MUSIC_VOLUME_LEVEL = 7      # 7/10 (0.7)
+DEFAULT_SHOT_VOLUME_LEVEL = 8       # 8/10 (0.8)
+DEFAULT_IMPACT_VOLUME_LEVEL = 8     # 8/10 (0.8)
+MIN_VOLUME_LEVEL = 0
+MAX_VOLUME_LEVEL = 10
+
+LOBBY_MUSIC_FILENAME = "Waiting_for_the_Burn.mp3"
+PROLOGUE_MUSIC_FILENAME = "Gravity_of_the_Titan.mp3"
+
+LOBBY_MUSIC_TITLE = "WAITING FOR THE BURN"
+LOBBY_MUSIC_AUTHOR = "Tutu"
+MUSIC_NOTIFICATION_DURATION = 4.0   # Segundos de exibição do modal de créditos

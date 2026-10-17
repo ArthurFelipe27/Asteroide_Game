@@ -1,8 +1,7 @@
 """
 Módulo de configurações globais e constantes do jogo Asteroids.
-Centraliza parâmetros de tela, física, pontuação, escudo, power-ups,
-economia de moedas, slots de salvamento, loja, OVNIs, Asteroid Boss,
-Vida Extra e Poder Sônico.
+Centraliza parâmetros de tela, física, pontuação, escudo, superaquecimento,
+power-ups, economia de moedas, slots de salvamento, loja, OVNIs e Asteroid Boss.
 """
 
 from asteroids.core.paths import PROJECT_ROOT as BASE_DIR, DB_PATH
@@ -11,7 +10,7 @@ from asteroids.core.paths import PROJECT_ROOT as BASE_DIR, DB_PATH
 SCREEN_WIDTH = 1000
 SCREEN_HEIGHT = 750
 FPS = 60
-TITLE = "Asteroids 2D - Sonic Power & Extra Life Edition"
+TITLE = "Asteroids 2D - Overheat, Boss 1500 HP & Retro Edition"
 
 # Paleta de Cores (R, G, B)
 COLOR_BG = (10, 12, 22)
@@ -47,9 +46,20 @@ SHIELD_MIN_COOLDOWN = 4.0
 SHIELD_COOLDOWN_REDUCTION = 2.0
 SHIELD_BASE_MAX_CHARGES = 1
 
-# Configurações de Armamento
+# Configurações de Armamento e Superaquecimento
 WEAPON_DOUBLE_OFFSET = 10.0
 WEAPON_TRIPLE_SPREAD_DEG = 15.0
+
+WEAPON_HEAT_INITIAL = 0.0
+WEAPON_HEAT_MAX = 100.0
+WEAPON_HEAT_PER_SHOT = 8.0                 # +8% de calor por ação de disparo
+WEAPON_COOLING_RATE = 25.0                 # -25% por segundo sem disparar
+WEAPON_OVERHEAT_LOCKOUT_DURATION = 2.5     # 2,5 segundos bloqueado ao atingir 100%
+
+COOLING_LVL1_KEY = "cooling_level_1"
+COOLING_LVL2_KEY = "cooling_level_2"
+COOLING_LVL1_MULTIPLIER = 0.75             # Reduz em 25% (8% -> 6% por tiro)
+COOLING_LVL2_MULTIPLIER = 0.50             # Reduz em 50% (8% -> 4% por tiro)
 
 # Configurações dos Power-ups Coletáveis
 POWERUP_RADIUS = 15
@@ -108,7 +118,7 @@ MIN_SPAWN_INTERVAL = 0.55
 MAX_ACTIVE_ASTEROIDS = 28
 SAFE_SPAWN_RADIUS = 180.0
 
-# Sistema de Saves, Moedas, Consumíveis e Loja
+# Sistema de Saves e Moedas
 MAX_SAVE_SLOTS = 3
 INITIAL_PROFILE_COINS = 0
 
@@ -123,62 +133,94 @@ COIN_SPAWN_INTERVAL = 7.5
 COIN_SPAWN_CHANCE = 0.80
 MAX_ACTIVE_COINS = 4
 
+# Preços Oficiais Unificados da Loja (Única Fonte de Verdade)
+PRICE_EXTRA_SHIELD = 100
+PRICE_STARTER_DOUBLE_SHOT = 430
+PRICE_STARTER_TRIPLE_SHOT = 835
+PRICE_EXTRA_LIFE = 600
+PRICE_SONIC_POWER = 1000
+PRICE_COOLING_LVL1 = 500
+PRICE_COOLING_LVL2 = 1355
+
 # Configurações da Vida Extra
 EXTRA_LIFE_KEY = "extra_life"
-EXTRA_LIFE_PRICE = 200
+EXTRA_LIFE_PRICE = PRICE_EXTRA_LIFE
 EXTRA_LIFE_MAX_UNITS = 1
 EXTRA_LIFE_INVULNERABILITY_DURATION = 2.0
 
 # Configurações do Poder Sônico
 SONIC_POWER_KEY = "sonic_power"
-SONIC_POWER_PRICE = 300
+SONIC_POWER_PRICE = PRICE_SONIC_POWER
 SONIC_COOLDOWN = 60.0
 SONIC_RADIUS = 300.0
 SONIC_BOSS_DAMAGE = 100
 SONIC_WAVE_DURATION = 0.65
 
-# Catálogo Completo da Loja
+# Catálogo Completo da Loja (7 Itens)
 SHOP_CATALOG = {
     "extra_shield": {
         "key": "extra_shield",
         "type": "permanent",
+        "requires": None,
         "name": "Escudo Extra",
         "description": "Inicia cada partida com +1 carga defensiva adicional.",
         "effect_text": "Capacidade inicial: 2 cargas de escudo",
-        "price": 50
+        "price": PRICE_EXTRA_SHIELD
     },
     "starter_double_shot": {
         "key": "starter_double_shot",
         "type": "permanent",
+        "requires": None,
         "name": "Disparo Duplo Inicial",
         "description": "Inicia todas as partidas com o canhão duplo equipado.",
         "effect_text": "Armamento inicial Nível 2 (2 projéteis paralelos)",
-        "price": 75
+        "price": PRICE_STARTER_DOUBLE_SHOT
     },
     "starter_triple_shot": {
         "key": "starter_triple_shot",
         "type": "permanent",
+        "requires": None,
         "name": "Disparo Triplo Inicial",
         "description": "Inicia todas as partidas com o canhão triplo em leque.",
         "effect_text": "Armamento inicial Nível 3 (3 projéteis em 15°)",
-        "price": 150
+        "price": PRICE_STARTER_TRIPLE_SHOT
     },
     "extra_life": {
         "key": EXTRA_LIFE_KEY,
         "type": "consumable",
+        "requires": None,
         "max_quantity": EXTRA_LIFE_MAX_UNITS,
         "name": "Vida Extra (Consumível)",
         "description": "Sobrevive automaticamente a um impacto fatal quando sem escudo.",
         "effect_text": "Uso único (Máx: 1 no inventário) + 2s invulnerável",
-        "price": EXTRA_LIFE_PRICE
+        "price": PRICE_EXTRA_LIFE
     },
     "sonic_power": {
         "key": SONIC_POWER_KEY,
         "type": "permanent",
+        "requires": None,
         "name": "Poder Sônico [Tecla Q]",
         "description": "Libera onda circular que destrói asteroides e causa dano ao Boss.",
         "effect_text": f"Alcance: {int(SONIC_RADIUS)}px | Boss: -{SONIC_BOSS_DAMAGE} HP | Recarga: {int(SONIC_COOLDOWN)}s",
-        "price": SONIC_POWER_PRICE
+        "price": PRICE_SONIC_POWER
+    },
+    "cooling_level_1": {
+        "key": COOLING_LVL1_KEY,
+        "type": "permanent",
+        "requires": None,
+        "name": "Resfriamento Térmico — Nível 1",
+        "description": "Reduz o aquecimento gerado por cada disparo em 25%.",
+        "effect_text": "Aquecimento por disparo cai de 8% para 6%",
+        "price": PRICE_COOLING_LVL1
+    },
+    "cooling_level_2": {
+        "key": COOLING_LVL2_KEY,
+        "type": "permanent",
+        "requires": COOLING_LVL1_KEY,
+        "name": "Resfriamento Térmico — Nível 2",
+        "description": "Reduz o aquecimento gerado por cada disparo em 50% (Requer Nível 1).",
+        "effect_text": "Aquecimento por disparo cai de 8% para 4%",
+        "price": PRICE_COOLING_LVL2
     }
 }
 
@@ -199,8 +241,9 @@ ENEMY_PROJECTILE_RADIUS = 5
 ENEMY_PROJECTILE_LIFETIME = 3.2
 MAX_ENEMY_PROJECTILES = 16
 
+# Asteroid Boss — Vida aumentada de 500 HP para 1500 HP (Fase 2 <= 750 HP)
 BOSS_TRIGGER_DISTANCE = 500.0
-BOSS_MAX_HEALTH = 500
+BOSS_MAX_HEALTH = 1500
 BOSS_PROJECTILE_DAMAGE = 10
 BOSS_RADIUS = 88
 BOSS_TARGET_Y = 165.0

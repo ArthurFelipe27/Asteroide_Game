@@ -1,7 +1,8 @@
 """
 Módulo de Interface Gráfica (UI):
-Menu Principal, Gerenciador de Saves, Loja (5 itens), Barra de Vida do Boss,
-HUD com Vida Extra e Poder Sônico [Tecla Q], Cinemáticas e Ranking.
+Menu Principal, Tela de Controles/Tutorial, Gerenciador de Saves, Loja (7 itens
+com janela rolável), Barra de Vida do Boss (1500 HP), HUD com Barra Térmica da Arma,
+Vida Extra, Poder Sônico [Tecla Q], Cinemáticas e Ranking.
 """
 
 import math
@@ -50,7 +51,7 @@ class UIManager:
 
     def __init__(self) -> None:
         pygame.font.init()
-        self.font_title = pygame.font.SysFont("consolas", 42, bold=True)
+        self.font_title = pygame.font.SysFont("consolas", 40, bold=True)
         self.font_subtitle = pygame.font.SysFont("consolas", 22, bold=True)
         self.font_hud = pygame.font.SysFont("consolas", 18, bold=True)
         self.font_body = pygame.font.SysFont("consolas", 16)
@@ -168,7 +169,7 @@ class UIManager:
         surface.blit(c_surf, c_surf.get_rect(center=(SCREEN_WIDTH // 2, panel.y + 136)))
 
     # =========================================================================
-    # HUD DE PARTIDA (COM VIDA EXTRA E PODER SÔNICO)
+    # HUD DE PARTIDA (COM BARRA TÉRMICA DE SUPERAQUECIMENTO)
     # =========================================================================
 
     def draw_hud(
@@ -211,8 +212,8 @@ class UIManager:
         if boss is not None and not boss.defeated:
             self.draw_boss_health_bar(surface, boss)
 
-        # Painel Inferior Esquerdo: Escudo e Armamento
-        panel_left = pygame.Rect(18, SCREEN_HEIGHT - 92, 390, 76)
+        # Painel Inferior Esquerdo: Escudo, Armamento e Barra de Temperatura
+        panel_left = pygame.Rect(18, SCREEN_HEIGHT - 114, 405, 98)
         pygame.draw.rect(surface, (16, 20, 32), panel_left, border_radius=6)
         pygame.draw.rect(surface, COLOR_DARK_GRAY, panel_left, width=1, border_radius=6)
 
@@ -235,9 +236,9 @@ class UIManager:
             )
             s_color = COLOR_YELLOW
 
-        surface.blit(self.font_small.render(shield_txt, True, s_color), (28, SCREEN_HEIGHT - 84))
+        surface.blit(self.font_small.render(shield_txt, True, s_color), (28, SCREEN_HEIGHT - 106))
 
-        bar_bg = pygame.Rect(28, SCREEN_HEIGHT - 62, 368, 8)
+        bar_bg = pygame.Rect(28, SCREEN_HEIGHT - 86, 382, 7)
         pygame.draw.rect(surface, (30, 35, 50), bar_bg, border_radius=3)
         progress = (
             1.0
@@ -245,19 +246,44 @@ class UIManager:
             else 1.0 - (shield.cooldown_remaining / max(0.001, shield.total_cooldown))
         )
         bar_fill = pygame.Rect(
-            28, SCREEN_HEIGHT - 62, int(368 * max(0.0, min(1.0, progress))), 8
+            28, SCREEN_HEIGHT - 86, int(382 * max(0.0, min(1.0, progress))), 7
         )
         pygame.draw.rect(surface, s_color, bar_fill, border_radius=3)
 
+        # Arma + Nível de Resfriamento
         w_color = (
             COLOR_CYAN
             if weapon.level == 1
             else (COLOR_YELLOW if weapon.level == 2 else COLOR_PURPLE)
         )
+        cool_badge = f" [Resfr. Nv.{weapon.cooling_level}]" if weapon.cooling_level > 0 else ""
         w_surf = self.font_small.render(
-            f"ARMA (Nível {weapon.level}): {weapon.name}", True, w_color
+            f"ARMA (Nv.{weapon.level}): {weapon.name}{cool_badge}", True, w_color
         )
-        surface.blit(w_surf, (28, SCREEN_HEIGHT - 44))
+        surface.blit(w_surf, (28, SCREEN_HEIGHT - 73))
+
+        # Indicador e Barra de Temperatura / Superaquecimento
+        heat_pct = weapon.heat_percentage
+        if weapon.overheated:
+            heat_txt = f"TEMP: SUPERAQUECIDA! BLOQUEADA ({weapon.overheat_timer:0.1f}s)"
+            h_color = COLOR_RED
+        else:
+            heat_txt = f"TEMP. ARMA: {heat_pct:0.0f}% (+{weapon.heat_per_shot:0.0f}%/tiro)"
+            if heat_pct < 50.0:
+                h_color = COLOR_GREEN
+            elif heat_pct < 80.0:
+                h_color = COLOR_YELLOW
+            else:
+                h_color = COLOR_ORANGE
+
+        surface.blit(self.font_small.render(heat_txt, True, h_color), (28, SCREEN_HEIGHT - 53))
+
+        h_bar_bg = pygame.Rect(28, SCREEN_HEIGHT - 32, 382, 8)
+        pygame.draw.rect(surface, (30, 35, 50), h_bar_bg, border_radius=3)
+        h_ratio = max(0.0, min(1.0, heat_pct / max(1.0, weapon.max_heat)))
+        if h_ratio > 0.0:
+            h_bar_fill = pygame.Rect(28, SCREEN_HEIGHT - 32, int(382 * h_ratio), 8)
+            pygame.draw.rect(surface, h_color, h_bar_fill, border_radius=3)
 
         # Painel Inferior Direito: Vida Extra e Poder Sônico [Tecla Q]
         panel_right = pygame.Rect(SCREEN_WIDTH - 388, SCREEN_HEIGHT - 92, 370, 76)
@@ -314,7 +340,7 @@ class UIManager:
         self.draw_notifications(surface)
 
     # =========================================================================
-    # MENU PRINCIPAL, SAVES E LOJA (5 ITENS)
+    # MENU PRINCIPAL E TELA DE CONTROLES (COMO JOGAR)
     # =========================================================================
 
     def draw_main_menu(
@@ -325,9 +351,9 @@ class UIManager:
         options: List[str]
     ) -> None:
         title_surf = self.font_title.render("ASTEROIDS 2D", True, COLOR_CYAN)
-        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 75)))
+        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 65)))
 
-        box_rect = pygame.Rect(SCREEN_WIDTH // 2 - 310, 118, 620, 74)
+        box_rect = pygame.Rect(SCREEN_WIDTH // 2 - 320, 105, 640, 72)
         pygame.draw.rect(surface, (18, 24, 42), box_rect, border_radius=8)
         pygame.draw.rect(surface, COLOR_CYAN, box_rect, width=2, border_radius=8)
 
@@ -337,23 +363,23 @@ class UIManager:
                 f"MOEDAS: {active_profile['coins']}  |  RECORDE: {active_profile['high_score']} pts"
             )
             u_text = (
-                f"Melhorias: {active_profile['upgrades_count']}/4  |  "
+                f"Melhorias: {active_profile['upgrades_count']}/6  |  "
                 f"Vida Extra: {active_profile.get('extra_life', 0)}/1  |  "
                 f"Chefes: {active_profile.get('total_bosses', 0)}"
             )
             surface.blit(
                 self.font_hud.render(p_text, True, COLOR_GOLD),
-                self.font_hud.render(p_text, True, COLOR_GOLD).get_rect(center=(SCREEN_WIDTH // 2, 142))
+                self.font_hud.render(p_text, True, COLOR_GOLD).get_rect(center=(SCREEN_WIDTH // 2, 128))
             )
             surface.blit(
                 self.font_small.render(u_text, True, COLOR_GRAY),
-                self.font_small.render(u_text, True, COLOR_GRAY).get_rect(center=(SCREEN_WIDTH // 2, 170))
+                self.font_small.render(u_text, True, COLOR_GRAY).get_rect(center=(SCREEN_WIDTH // 2, 155))
             )
         else:
             empty_msg = "NENHUM SAVE SELECIONADO — Crie um perfil para iniciar sua jornada"
             surface.blit(
                 self.font_body.render(empty_msg, True, COLOR_YELLOW),
-                self.font_body.render(empty_msg, True, COLOR_YELLOW).get_rect(center=(SCREEN_WIDTH // 2, 155))
+                self.font_body.render(empty_msg, True, COLOR_YELLOW).get_rect(center=(SCREEN_WIDTH // 2, 141))
             )
 
         for idx, text in enumerate(options):
@@ -362,15 +388,87 @@ class UIManager:
             prefix = ">> " if is_sel else "   "
             opt_surf = self.font_subtitle.render(f"{prefix}{text}", True, color)
             surface.blit(
-                opt_surf, opt_surf.get_rect(center=(SCREEN_WIDTH // 2, 235 + idx * 52))
+                opt_surf, opt_surf.get_rect(center=(SCREEN_WIDTH // 2, 212 + idx * 45))
             )
 
-        footer = "Use [SETAS CIMA/BAIXO] para navegar e [ENTER] para confirmar  |  Em jogo: [Q] Poder Sônico"
+        footer = "Use [SETAS CIMA/BAIXO] para navegar, [ENTER] confirmar ou [C] para Como Jogar"
         surface.blit(
             self.font_small.render(footer, True, COLOR_GRAY),
-            self.font_small.render(footer, True, COLOR_GRAY).get_rect(center=(SCREEN_WIDTH // 2, 705))
+            self.font_small.render(footer, True, COLOR_GRAY).get_rect(center=(SCREEN_WIDTH // 2, 712))
         )
-        self.draw_notifications(surface, start_y=645)
+        self.draw_notifications(surface, start_y=655)
+
+    def draw_controls_screen(self, surface: pygame.Surface) -> None:
+        """Renderiza a tela 'COMO JOGAR / CONTROLES' acessível no lobby."""
+        title_surf = self.font_title.render("COMO JOGAR — CONTROLES E TÁTICAS", True, COLOR_CYAN)
+        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 55)))
+
+        # Painel de Comandos
+        cmd_panel = pygame.Rect(70, 95, SCREEN_WIDTH - 140, 290)
+        pygame.draw.rect(surface, (16, 22, 38), cmd_panel, border_radius=10)
+        pygame.draw.rect(surface, COLOR_CYAN, cmd_panel, width=2, border_radius=10)
+
+        sec1 = self.font_subtitle.render("COMANDOS FUNDAMENTAIS DA NAVE", True, COLOR_GOLD)
+        surface.blit(sec1, (cmd_panel.x + 24, cmd_panel.y + 16))
+
+        controls_table = [
+            ("Movimentar e Girar a Nave", "[W], [A], [S], [D]"),
+            ("Movimentação Alternativa", "[SETAS DIRECIONAIS] (Cima, Baixo, Esq, Dir)"),
+            ("Atirar com Arma Principal", "[BARRA DE ESPAÇO]"),
+            ("Ativar Poder Sônico", "[TECLA Q] (Requer desbloqueio na Loja)"),
+            ("Pausar ou Retomar Partida", "[ESC] ou [TECLA P]"),
+            ("Reinício Rápido (na Pausa/Fim)", "[TECLA R]")
+        ]
+
+        for idx, (action_label, key_badge) in enumerate(controls_table):
+            row_y = cmd_panel.y + 56 + idx * 36
+            pygame.draw.line(
+                surface, (30, 38, 60), (cmd_panel.x + 24, row_y + 26), (cmd_panel.right - 24, row_y + 26), 1
+            )
+            surface.blit(
+                self.font_body.render(action_label, True, COLOR_WHITE),
+                (cmd_panel.x + 28, row_y)
+            )
+            surface.blit(
+                self.font_hud.render(key_badge, True, COLOR_GREEN),
+                (cmd_panel.x + 430, row_y)
+            )
+
+        # Painel de Dicas de Sobrevivência e Mecânicas
+        tips_panel = pygame.Rect(70, 405, SCREEN_WIDTH - 140, 235)
+        pygame.draw.rect(surface, (18, 20, 34), tips_panel, border_radius=10)
+        pygame.draw.rect(surface, COLOR_GOLD, tips_panel, width=2, border_radius=10)
+
+        sec2 = self.font_subtitle.render("GUIA DE SOBREVIVÊNCIA E SISTEMAS", True, COLOR_YELLOW)
+        surface.blit(sec2, (tips_panel.x + 24, tips_panel.y + 16))
+
+        tips = [
+            "• SUPERAQUECIMENTO: Cada tiro gera +8% de calor (resfria -25%/s sem atirar).",
+            "  Se atingir 100%, a arma trava por 2,5s! Compre Resfriamento Nv.1 e Nv.2 na Loja.",
+            "• DEFESA EM CAMADAS: O Escudo absorve impactos e recarrega. A Vida Extra (Loja)",
+            "  salva você de um golpe fatal quando estiver sem escudo e dá 2s de invulnerabilidade.",
+            "• POWER-UPS E MOEDAS: Colete itens no mapa para Tiro Duplo [II], Triplo [III],",
+            "  Redução de Escudo [S] e Moedas douradas para comprar upgrades permanentes.",
+            "• ASTEROID BOSS (500m): Possui 1.500 HP e entra em Fúria aos 750 HP. Use o Poder Sônico [Q]!"
+        ]
+        for i, line in enumerate(tips):
+            c = COLOR_WHITE if i % 2 == 0 else COLOR_GRAY
+            surface.blit(
+                self.font_small.render(line, True, c),
+                (tips_panel.x + 24, tips_panel.y + 52 + i * 24)
+            )
+
+        # Botão de Fechar e Retornar ao Lobby
+        btn_rect = pygame.Rect(SCREEN_WIDTH // 2 - 260, 662, 520, 46)
+        pygame.draw.rect(surface, (20, 48, 36), btn_rect, border_radius=8)
+        pygame.draw.rect(surface, COLOR_GREEN, btn_rect, width=2, border_radius=8)
+        back_txt = "[ENTER], [ESC] ou [BACKSPACE] — FECHAR E VOLTAR AO LOBBY"
+        back_surf = self.font_hud.render(back_txt, True, COLOR_GREEN)
+        surface.blit(back_surf, back_surf.get_rect(center=btn_rect.center))
+
+    # =========================================================================
+    # SAVES E LOJA (7 ITENS COM JANELA DESLIZANTE)
+    # =========================================================================
 
     def draw_save_slots_screen(
         self,
@@ -428,7 +526,7 @@ class UIManager:
                 ]
                 col2 = [
                     f"Asteroides / OVNIs: {slot_data['total_asteroids']} / {slot_data.get('total_ufos', 0)}",
-                    f"Chefes / Melhorias: {slot_data.get('total_bosses', 0)} / {slot_data['upgrades_count']} de 4",
+                    f"Chefes / Melhorias: {slot_data.get('total_bosses', 0)} / {slot_data['upgrades_count']} de 6",
                     f"Última Sessão:      {str(slot_data['updated_at'])[:16]}"
                 ]
                 for r_idx, text in enumerate(col1):
@@ -518,9 +616,9 @@ class UIManager:
         store_items: List[Dict[str, Any]],
         selected_index: int
     ) -> None:
-        """Renderiza a Loja com os 5 itens (3 melhorias originais + Vida Extra + Poder Sônico)."""
+        """Renderiza a Loja com janela deslizante para exibir os 7 itens claramente."""
         title_surf = self.font_title.render("LOJA DE MELHORIAS E HABILIDADES", True, COLOR_GOLD)
-        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 42)))
+        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 40)))
 
         prof_bar = (
             f"PERFIL ATIVO: Save {profile['slot_number']} ({profile['player_name']})   |   "
@@ -529,12 +627,20 @@ class UIManager:
         )
         surface.blit(
             self.font_hud.render(prof_bar, True, COLOR_CYAN),
-            self.font_hud.render(prof_bar, True, COLOR_CYAN).get_rect(center=(SCREEN_WIDTH // 2, 82))
+            self.font_hud.render(prof_bar, True, COLOR_CYAN).get_rect(center=(SCREEN_WIDTH // 2, 78))
         )
 
-        for idx, item in enumerate(store_items):
-            is_sel = idx == selected_index
-            card = pygame.Rect(75, 110 + idx * 106, SCREEN_WIDTH - 150, 96)
+        # Janela deslizante de até 5 itens visíveis por vez (de um total de 7)
+        max_visible = 5
+        total_items = len(store_items)
+        start_idx = max(0, min(selected_index - 2, max(0, total_items - max_visible)))
+        end_idx = min(total_items, start_idx + max_visible)
+        visible_slice = store_items[start_idx:end_idx]
+
+        for render_slot, item in enumerate(visible_slice):
+            actual_idx = start_idx + render_slot
+            is_sel = actual_idx == selected_index
+            card = pygame.Rect(75, 108 + render_slot * 104, SCREEN_WIDTH - 150, 94)
             bg = (24, 30, 52) if is_sel else (15, 20, 34)
             border = COLOR_GOLD if is_sel else COLOR_DARK_GRAY
 
@@ -542,22 +648,22 @@ class UIManager:
             pygame.draw.rect(surface, border, card, width=2, border_radius=8)
 
             surface.blit(
-                self.font_subtitle.render(item["name"], True, COLOR_WHITE),
+                self.font_subtitle.render(f"{actual_idx + 1}. {item['name']}", True, COLOR_WHITE),
                 (card.x + 18, card.y + 10)
             )
             price_str = f"Preço: {item['price']} moedas"
             surface.blit(
                 self.font_hud.render(price_str, True, COLOR_GOLD),
-                (card.right - 220, card.y + 12)
+                (card.right - 235, card.y + 12)
             )
 
             surface.blit(
                 self.font_body.render(item["description"], True, COLOR_GRAY),
-                (card.x + 18, card.y + 40)
+                (card.x + 18, card.y + 39)
             )
             surface.blit(
                 self.font_small.render(f"Efeito: {item['effect_text']}", True, COLOR_CYAN),
-                (card.x + 18, card.y + 66)
+                (card.x + 18, card.y + 65)
             )
 
             if item["is_unlocked"]:
@@ -566,6 +672,9 @@ class UIManager:
                     btn_label = "[ NO INVENTÁRIO (1/1) ]"
                 else:
                     btn_label = "[ JÁ DESBLOQUEADA ]"
+            elif not item.get("requirement_met", True):
+                status_color = COLOR_ORANGE
+                btn_label = "[ REQUER NÍVEL 1 ]"
             elif item["can_afford"]:
                 status_color = COLOR_YELLOW
                 btn_label = "[ ENTER PARA COMPRAR ]"
@@ -575,13 +684,16 @@ class UIManager:
 
             surface.blit(
                 self.font_hud.render(btn_label, True, status_color),
-                (card.right - 265, card.y + 64)
+                (card.right - 265, card.y + 63)
             )
 
-        footer = "[SETAS CIMA/BAIXO] Selecionar Item  |  [ENTER] Comprar  |  [ESC] Voltar"
+        scroll_info = (
+            f"Item {selected_index + 1} de {total_items}  |  "
+            f"[SETAS CIMA/BAIXO] Navegar  |  [ENTER] Comprar  |  [ESC] Voltar"
+        )
         surface.blit(
-            self.font_small.render(footer, True, COLOR_GREEN),
-            self.font_small.render(footer, True, COLOR_GREEN).get_rect(center=(SCREEN_WIDTH // 2, 705))
+            self.font_small.render(scroll_info, True, COLOR_GREEN),
+            self.font_small.render(scroll_info, True, COLOR_GREEN).get_rect(center=(SCREEN_WIDTH // 2, 708))
         )
         self.draw_notifications(surface, start_y=655)
 

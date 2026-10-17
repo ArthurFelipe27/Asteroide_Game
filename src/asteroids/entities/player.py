@@ -1,7 +1,7 @@
 """
 Módulo da entidade Player (Nave Espacial controlada pelo jogador).
 Renderiza o sprite em pixel art (Nave.jpg) mantendo física inercial,
-rotação sem suavização, escudo, armas, vida extra e poder sônico.
+rotação sem suavização, escudo, armas com superaquecimento, vida extra e poder sônico.
 """
 
 import math
@@ -17,8 +17,6 @@ from asteroids.core.settings import (
     PLAYER_FRICTION,
     PLAYER_MAX_SPEED,
     PLAYER_SHOOT_COOLDOWN,
-    COLOR_CYAN,
-    COLOR_WHITE,
     COLOR_ORANGE,
     COLOR_YELLOW,
     COLOR_PURPLE
@@ -40,10 +38,11 @@ class Player(pygame.sprite.Sprite):
         self.radius = PLAYER_RADIUS
         self.pos = pygame.Vector2(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2)
         self.velocity = pygame.Vector2(0, 0)
-        self.angle = -90.0  # Aponta para o topo inicialmente
+        self.angle = -90.0
         self.shoot_timer = 0.0
         self.is_thrusting = False
         self.alive_status = True
+        self._fired_since_last_update = False
 
         self.shield = ShieldSystem()
         self.weapon = WeaponSystem()
@@ -51,7 +50,6 @@ class Player(pygame.sprite.Sprite):
         self.sonic_power = SonicPowerSystem()
 
         self.assets = AssetManager.get_instance()
-        # Tamanho visual proporcional à hitbox de raio 16 (diâmetro base 46px)
         self.base_sprite = self.assets.get_sprite("player", target_diameter=46)
 
         surface_size = 68
@@ -66,7 +64,7 @@ class Player(pygame.sprite.Sprite):
     ) -> None:
         """
         Reinicia a nave aplicando automaticamente as melhorias permanentes
-        e o inventário de Vida Extra do perfil ativo.
+        (incluindo nível de resfriamento térmico) e a Vida Extra do perfil ativo.
         """
         self.pos.update(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2)
         self.velocity.update(0, 0)
@@ -74,12 +72,13 @@ class Player(pygame.sprite.Sprite):
         self.shoot_timer = 0.0
         self.is_thrusting = False
         self.alive_status = True
+        self._fired_since_last_update = False
 
         loadout = ShopManager.resolve_starting_loadout(
             unlocked_upgrades or [], extra_life_units=extra_life_units
         )
         self.shield.reset(max_charges=loadout["max_shield_charges"])
-        self.weapon.reset()
+        self.weapon.reset(cooling_level=loadout["cooling_level"])
         if loadout["starting_weapon_level"] > WeaponSystem.LEVEL_SINGLE:
             self.weapon.upgrade_to(loadout["starting_weapon_level"])
 
@@ -104,6 +103,8 @@ class Player(pygame.sprite.Sprite):
         self.shield.update(dt)
         self.extra_life.update(dt)
         self.sonic_power.update(dt)
+        self.weapon.update(dt, is_firing_this_frame=self._fired_since_last_update)
+        self._fired_since_last_update = False
 
         if self.shoot_timer > 0.0:
             self.shoot_timer = max(0.0, self.shoot_timer - dt)
@@ -147,15 +148,26 @@ class Player(pygame.sprite.Sprite):
         return pixels_moved
 
     def try_shoot(self) -> List[Projectile]:
-        if not self.alive_status or self.shoot_timer > 0.0:
+        """
+        Tenta disparar a arma principal:
+        - Respeita estado de vida, cooldown entre tiros e bloqueio por superaquecimento.
+        - Aumenta a temperatura apenas quando um disparo válido é efetivamente realizado.
+        """
+        if not self.alive_status or self.shoot_timer > 0.0 or self.weapon.overheated:
             return []
 
-        self.shoot_timer = PLAYER_SHOOT_COOLDOWN
-        return self.weapon.create_projectiles(
+        projectiles = self.weapon.create_projectiles(
             ship_pos=self.pos,
             forward=self.forward_vector,
             ship_radius=self.radius
         )
+        if not projectiles:
+            return []
+
+        self.shoot_timer = PLAYER_SHOOT_COOLDOWN
+        self._fired_since_last_update = True
+        self.weapon.register_shot_heat()
+        return projectiles
 
     def draw_shield(self, surface: pygame.Surface) -> None:
         """Renderiza escudo, halo de invulnerabilidade da Vida Extra e ondas sônicas."""
@@ -165,16 +177,11 @@ class Player(pygame.sprite.Sprite):
             self.extra_life.draw_invulnerability_effect(surface, self.pos, self.radius)
 
     def _render_ship(self) -> None:
-        """
-        Renderiza o sprite em pixel art da nave (Nave.jpg) rotacionado sem suavização,
-        adicionando partículas pixeladas de pós-combustão nos propulsores duplos.
-        """
         if not self.alive_status:
             self.image.fill((0, 0, 0, 0))
             return
 
         if self.base_sprite is not None:
-            # Quantiza o ângulo em passos de 2 graus para estética autêntica de rotação arcade
             snapped_angle = round(self.angle / 2.0) * 2.0
             rotated_ship = pygame.transform.rotate(self.base_sprite, -snapped_angle)
 
@@ -183,7 +190,6 @@ class Player(pygame.sprite.Sprite):
             self.image = pygame.Surface((canvas_w, canvas_h), pygame.SRCALPHA)
             center = pygame.Vector2(canvas_w / 2.0, canvas_h / 2.0)
 
-            # Efeito extra de propulsão pixelada saindo dos dois motores traseiros durante movimento
             if self.is_thrusting:
                 forward = self.forward_vector
                 right = forward.rotate(90)
@@ -205,7 +211,6 @@ class Player(pygame.sprite.Sprite):
             ship_rect = rotated_ship.get_rect(center=(round(center.x), round(center.y)))
             self.image.blit(rotated_ship, ship_rect)
 
-            # Pequenos pontos luminosos de armamento nas pontas das asas para indicar nível II ou III
             if self.weapon.level >= WeaponSystem.LEVEL_DOUBLE:
                 forward = self.forward_vector
                 right = forward.rotate(90)
@@ -223,7 +228,6 @@ class Player(pygame.sprite.Sprite):
                     )
             return
 
-        # Fallback vetorial caso o ficheiro de imagem não seja encontrado
         self.image = pygame.Surface((64, 64), pygame.SRCALPHA)
         center = pygame.Vector2(32, 32)
         forward = self.forward_vector

@@ -1,5 +1,6 @@
 """
 Controlador principal de estados, simulação e renderização (game.py).
+Inclui Tela de Controles no Lobby, Superaquecimento de Armas e Boss 1500 HP.
 """
 
 import array
@@ -103,6 +104,7 @@ class SoundEffects:
             self.boss_alert = self._tone(140, 290, 0.45)
             self.sonic_wave = self._tone(220, 920, 0.35)
             self.extra_life = self._tone(320, 1040, 0.32)
+            self.overheat = self._tone(240, 95, 0.25)
             self.enabled = True
         except pygame.error:
             self.enabled = False
@@ -162,6 +164,10 @@ class SoundEffects:
         if self.enabled:
             self.extra_life.play()
 
+    def play_overheat(self):
+        if self.enabled:
+            self.overheat.play()
+
 
 class AsteroidsGame:
     """Controlador principal do jogo Asteroids 2D."""
@@ -173,7 +179,8 @@ class AsteroidsGame:
         "4. CRIAR SAVE",
         "5. LOJA DE MELHORIAS",
         "6. RANKING (TOP 10)",
-        "7. SAIR"
+        "7. COMO JOGAR / CONTROLES",
+        "8. SAIR"
     ]
 
     ACTIVE_SIMULATION_STATES = (
@@ -244,6 +251,14 @@ class AsteroidsGame:
         self.create_target_slot = slot_number
         self.typed_profile_name = f"Piloto {slot_number}"
         self.state = "CREATE_SAVE"
+
+    def open_controls_screen(self) -> None:
+        """Abre a tela de controles básicos no lobby sem iniciar partida."""
+        self.state = "CONTROLS"
+
+    def close_controls_screen(self) -> None:
+        """Fecha a tela de controles e retorna ao lobby principal."""
+        self.state = "MENU"
 
     def start_new_game(self) -> None:
         if not self.save_manager.has_active_save():
@@ -329,6 +344,17 @@ class AsteroidsGame:
             self.asteroids_group.add(frag)
         return True
 
+    def _fire_player_weapon(self) -> None:
+        """Executa tentativa de tiro e verifica se a arma acabou de superaquecer."""
+        projectiles = self.player.try_shoot()
+        if projectiles:
+            for p in projectiles:
+                self.projectiles_group.add(p)
+            self.sfx.play_laser()
+            if self.player.weapon.consume_overheat_trigger():
+                self.sfx.play_overheat()
+                self.ui.notify("ARMA SUPERAQUECIDA! Aguarde 2,5s", COLOR_RED, 2.5)
+
     def _try_trigger_sonic_power(self) -> None:
         if not self.player.alive_status or self.state not in ("PLAYING", "BOSS_FIGHT"):
             return
@@ -393,6 +419,8 @@ class AsteroidsGame:
 
             if self.state == "MENU":
                 self._handle_menu_events(event)
+            elif self.state == "CONTROLS":
+                self._handle_controls_events(event)
             elif self.state == "SAVE_SLOTS":
                 self._handle_save_slots_events(event)
             elif self.state == "CREATE_SAVE":
@@ -414,6 +442,8 @@ class AsteroidsGame:
             self.menu_index = (self.menu_index - 1) % total_opts
         elif event.key == pygame.K_DOWN:
             self.menu_index = (self.menu_index + 1) % total_opts
+        elif event.key in (pygame.K_c, pygame.K_F1):
+            self.open_controls_screen()
         elif event.key == pygame.K_RETURN:
             if self.menu_index in (0, 1):
                 self.start_new_game()
@@ -439,7 +469,13 @@ class AsteroidsGame:
                 self._refresh_ranking_cache()
                 self.state = "HIGH_SCORES"
             elif self.menu_index == 6:
+                self.open_controls_screen()
+            elif self.menu_index == 7:
                 self.quit_game()
+
+    def _handle_controls_events(self, event: pygame.event.Event) -> None:
+        if event.key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_BACKSPACE, pygame.K_c, pygame.K_m):
+            self.close_controls_screen()
 
     def _handle_save_slots_events(self, event: pygame.event.Event) -> None:
         if self.confirm_delete_slot is not None:
@@ -527,11 +563,7 @@ class AsteroidsGame:
             self.state_before_pause = self.state
             self.state = "PAUSED"
         elif event.key == pygame.K_SPACE and self.state != "BOSS_INTRO":
-            projectiles = self.player.try_shoot()
-            if projectiles:
-                for p in projectiles:
-                    self.projectiles_group.add(p)
-                self.sfx.play_laser()
+            self._fire_player_weapon()
         elif event.key == pygame.K_q and self.state in ("PLAYING", "BOSS_FIGHT"):
             self._try_trigger_sonic_power()
 
@@ -633,11 +665,7 @@ class AsteroidsGame:
             return
 
         if keys[pygame.K_SPACE] and self.player.alive_status:
-            projectiles = self.player.try_shoot()
-            if projectiles:
-                for p in projectiles:
-                    self.projectiles_group.add(p)
-                self.sfx.play_laser()
+            self._fire_player_weapon()
 
         if self.player.alive_status:
             pixels_moved = self.player.handle_Update(dt, keys)
@@ -1001,6 +1029,9 @@ class AsteroidsGame:
                 self.menu_index,
                 self.MENU_OPTIONS
             )
+
+        elif self.state == "CONTROLS":
+            self.ui.draw_controls_screen(scene_surface)
 
         elif self.state == "SAVE_SLOTS":
             self.ui.draw_save_slots_screen(

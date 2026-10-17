@@ -1,7 +1,7 @@
 """
 Módulo da Loja de Melhorias e Consumíveis (ShopManager).
-Centraliza catálogo, preços, validação de compras permanentes e consumíveis,
-e preparação do equipamento inicial da partida.
+Centraliza catálogo, preços, validação de pré-requisitos (Nível 2 requer Nível 1),
+compras permanentes e consumíveis, e preparação do equipamento inicial da partida.
 """
 
 from typing import List, Dict, Any, Tuple
@@ -11,7 +11,9 @@ from asteroids.core.settings import (
     SHIELD_BASE_MAX_CHARGES,
     EXTRA_LIFE_KEY,
     EXTRA_LIFE_MAX_UNITS,
-    SONIC_POWER_KEY
+    SONIC_POWER_KEY,
+    COOLING_LVL1_KEY,
+    COOLING_LVL2_KEY
 )
 from asteroids.entities.weapon import WeaponSystem
 
@@ -24,7 +26,9 @@ class ShopManager:
         "starter_double_shot",
         "starter_triple_shot",
         "extra_life",
-        "sonic_power"
+        "sonic_power",
+        "cooling_level_1",
+        "cooling_level_2"
     ]
 
     def __init__(self, db: DatabaseManager) -> None:
@@ -33,8 +37,8 @@ class ShopManager:
 
     def get_store_items_for_save(self, save_id: int) -> List[Dict[str, Any]]:
         """
-        Retorna a lista de itens da loja enriquecida com o estado atual
-        para o perfil informado (desbloqueada, disponível no inventário ou saldo insuficiente).
+        Retorna a lista dos 7 itens da loja enriquecida com o estado atual
+        para o perfil informado (desbloqueada, requisito pendente, disponível ou saldo insuficiente).
         """
         profile = self.db.get_save_by_id(save_id)
         coins = int(profile["coins"]) if profile else 0
@@ -45,8 +49,10 @@ class ShopManager:
         for key in self.ORDERED_KEYS:
             data = self.catalog[key]
             item_type = data.get("type", "permanent")
+            req_key = data.get("requires")
+            requirement_met = (req_key is None) or (req_key in unlocked)
             price = int(data["price"])
-            can_afford = coins >= price
+            can_afford = (coins >= price) and requirement_met
 
             if item_type == "consumable":
                 qty = int(consumables.get(key, 0))
@@ -63,6 +69,8 @@ class ShopManager:
                 is_unlocked = key in unlocked
                 if is_unlocked:
                     status = "DESBLOQUEADA"
+                elif not requirement_met:
+                    status = "REQUER NÍVEL 1"
                 elif can_afford:
                     status = "DISPONÍVEL"
                 else:
@@ -71,6 +79,8 @@ class ShopManager:
             items.append({
                 "key": key,
                 "type": item_type,
+                "requires": req_key,
+                "requirement_met": requirement_met,
                 "name": data["name"],
                 "description": data["description"],
                 "effect_text": data["effect_text"],
@@ -84,13 +94,21 @@ class ShopManager:
 
     def buy_upgrade(self, save_id: int, upgrade_key: str) -> Tuple[bool, str]:
         """
-        Processa a compra de qualquer item do catálogo (permanente ou consumível).
+        Processa a compra de qualquer item do catálogo validando pré-requisitos,
+        unicidade, limite de inventário e saldo.
         """
         if upgrade_key not in self.catalog:
             return False, "Item inexistente no catálogo da loja."
 
         item = self.catalog[upgrade_key]
         price = int(item["price"])
+        req_key = item.get("requires")
+
+        if req_key is not None:
+            unlocked = set(self.db.get_unlocked_upgrades(save_id))
+            if req_key not in unlocked:
+                req_name = self.catalog[req_key]["name"]
+                return False, f"Requisito pendente: adquira '{req_name}' primeiro!"
 
         if item.get("type") == "consumable":
             max_qty = int(item.get("max_quantity", EXTRA_LIFE_MAX_UNITS))
@@ -116,6 +134,7 @@ class ShopManager:
         Determina a configuração inicial da nave a partir do save ativo:
         - Escudo: 1 carga base (+1 se 'extra_shield' estiver desbloqueado)
         - Arma: maior nível adquirido (Triplo > Duplo > Simples)
+        - Resfriamento Térmico: Nível 2 (-50%) > Nível 1 (-25%) > Nível 0 (Base)
         - Poder Sônico: True se 'sonic_power' estiver desbloqueado
         - Vida Extra: unidades presentes no inventário (0 ou 1)
         """
@@ -131,11 +150,18 @@ class ShopManager:
         elif "starter_double_shot" in unlocked_set:
             starting_weapon_level = WeaponSystem.LEVEL_DOUBLE
 
+        cooling_level = 0
+        if COOLING_LVL2_KEY in unlocked_set:
+            cooling_level = 2
+        elif COOLING_LVL1_KEY in unlocked_set:
+            cooling_level = 1
+
         sonic_unlocked = SONIC_POWER_KEY in unlocked_set
 
         return {
             "max_shield_charges": max_shield_charges,
             "starting_weapon_level": starting_weapon_level,
+            "cooling_level": cooling_level,
             "sonic_unlocked": sonic_unlocked,
             "extra_life_units": max(0, min(1, int(extra_life_units)))
         }

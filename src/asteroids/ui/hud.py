@@ -1,8 +1,8 @@
 """
 Módulo de Interface Gráfica (UI):
-Menu Principal, Tela de Controles/Tutorial, Gerenciador de Saves, Loja (7 itens
-com janela rolável), Barra de Vida do Boss (1500 HP), HUD com Barra Térmica da Arma,
-Vida Extra, Poder Sônico [Tecla Q], Cinemáticas e Ranking.
+Menu Principal, Seleção de Fases da Campanha (Prólogo), Introdução Narrativa
+de 7 Slides, Tela de Controles/Tutorial, Gerenciador de Saves, Loja (7 itens),
+Barra de Vida do Boss (1500 HP), HUD com Barra Térmica da Arma e Ranking.
 """
 
 import math
@@ -25,11 +25,14 @@ from asteroids.core.settings import (
     COLOR_ORANGE,
     COLOR_PURPLE
 )
+from asteroids.core.assets_manager import AssetManager
 from asteroids.entities.shield import ShieldSystem
 from asteroids.entities.weapon import WeaponSystem
 from asteroids.entities.extra_life import ExtraLifeSystem
 from asteroids.entities.sonic_power import SonicPowerSystem
 from asteroids.entities.boss import AsteroidBoss
+from asteroids.systems.campaign_manager import CampaignPhase
+from asteroids.ui.story_intro import StoryIntroController, wrap_text_lines
 
 
 class Notification:
@@ -54,6 +57,7 @@ class UIManager:
         self.font_title = pygame.font.SysFont("consolas", 40, bold=True)
         self.font_subtitle = pygame.font.SysFont("consolas", 22, bold=True)
         self.font_hud = pygame.font.SysFont("consolas", 18, bold=True)
+        self.font_story = pygame.font.SysFont("consolas", 19, bold=True)
         self.font_body = pygame.font.SysFont("consolas", 16)
         self.font_small = pygame.font.SysFont("consolas", 14)
 
@@ -88,6 +92,206 @@ class UIManager:
             banner_surf = self.font_hud.render(f"★ {notif.text} ★", True, notif.color)
             banner_rect = banner_surf.get_rect(center=(SCREEN_WIDTH // 2, start_y + idx * 24))
             surface.blit(banner_surf, banner_rect)
+
+    # =========================================================================
+    # SELEÇÃO DE FASES DA CAMPANHA E INTRODUÇÃO NARRATIVA (7 SLIDES)
+    # =========================================================================
+
+    def draw_phase_select_screen(
+        self,
+        surface: pygame.Surface,
+        phases: List[CampaignPhase],
+        selected_index: int,
+        active_profile: Optional[Dict[str, Any]]
+    ) -> None:
+        """Renderiza a tela de seleção de fases com a capa Fase-1.jpg e o título PRÓLOGO."""
+        title_surf = self.font_title.render("SELEÇÃO DE MISSÃO — CAMPANHA", True, COLOR_CYAN)
+        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 48)))
+
+        if active_profile:
+            prof_str = (
+                f"PILOTO ATIVO: Save {active_profile['slot_number']} ({active_profile['player_name']})  |  "
+                f"MOEDAS: {active_profile['coins']}  |  RECORDE: {active_profile['high_score']} pts"
+            )
+            p_surf = self.font_small.render(prof_str, True, COLOR_GOLD)
+            surface.blit(p_surf, p_surf.get_rect(center=(SCREEN_WIDTH // 2, 84)))
+
+        if not phases:
+            empty_surf = self.font_subtitle.render("Nenhuma fase disponível.", True, COLOR_RED)
+            surface.blit(empty_surf, empty_surf.get_rect(center=(SCREEN_WIDTH // 2, 360)))
+            return
+
+        phase = phases[max(0, min(selected_index, len(phases) - 1))]
+
+        # Moldura Arcade Principal da Fase
+        card_rect = pygame.Rect(SCREEN_WIDTH // 2 - 330, 110, 660, 495)
+        pygame.draw.rect(surface, (16, 22, 38), card_rect, border_radius=12)
+        pygame.draw.rect(surface, COLOR_CYAN, card_rect, width=3, border_radius=12)
+
+        # Área reservada para a imagem de capa Fase-1.jpg
+        cover_box = pygame.Rect(card_rect.x + 30, card_rect.y + 22, card_rect.width - 60, 340)
+        pygame.draw.rect(surface, (8, 10, 18), cover_box, border_radius=8)
+
+        assets = AssetManager.get_instance()
+        cover_surf, err_msg = assets.get_campaign_image(
+            phase.cover_image_path,
+            max_width=cover_box.width - 12,
+            max_height=cover_box.height - 12
+        )
+
+        if cover_surf is not None:
+            img_rect = cover_surf.get_rect(center=cover_box.center)
+            surface.blit(cover_surf, img_rect)
+            pygame.draw.rect(surface, COLOR_GOLD, img_rect.inflate(6, 6), width=2, border_radius=4)
+        else:
+            pygame.draw.rect(surface, COLOR_RED, cover_box, width=2, border_radius=8)
+            err_title = self.font_hud.render("ERRO: IMAGEM DE CAPA AUSENTE", True, COLOR_RED)
+            surface.blit(err_title, err_title.get_rect(center=(cover_box.centerx, cover_box.centery - 20)))
+            if err_msg:
+                wrapped_err = wrap_text_lines(err_msg, self.font_small, cover_box.width - 40)
+                for i, line in enumerate(wrapped_err[:3]):
+                    e_surf = self.font_small.render(line, True, COLOR_WHITE)
+                    surface.blit(
+                        e_surf,
+                        e_surf.get_rect(center=(cover_box.centerx, cover_box.centery + 15 + i * 20))
+                    )
+
+        # Título da Fase abaixo da imagem de capa (conforme especificado)
+        phase_title_surf = self.font_title.render(phase.title, True, COLOR_GOLD)
+        surface.blit(
+            phase_title_surf,
+            phase_title_surf.get_rect(center=(SCREEN_WIDTH // 2, cover_box.bottom + 38))
+        )
+
+        sub_surf = self.font_body.render(phase.subtitle, True, COLOR_WHITE)
+        surface.blit(
+            sub_surf,
+            sub_surf.get_rect(center=(SCREEN_WIDTH // 2, cover_box.bottom + 76))
+        )
+
+        status_badge = self.font_hud.render(
+            f"[ MISSÃO DISPONÍVEL — {len(phase.slides)} SLIDES DE INTRODUÇÃO ]",
+            True,
+            COLOR_GREEN
+        )
+        surface.blit(
+            status_badge,
+            status_badge.get_rect(center=(SCREEN_WIDTH // 2, cover_box.bottom + 108))
+        )
+
+        # Botão de Iniciar Fase
+        btn_rect = pygame.Rect(SCREEN_WIDTH // 2 - 270, 624, 540, 46)
+        pygame.draw.rect(surface, (20, 52, 38), btn_rect, border_radius=8)
+        pygame.draw.rect(surface, COLOR_GREEN, btn_rect, width=2, border_radius=8)
+        btn_txt = self.font_hud.render(
+            ">> PRESSIONE [ENTER] OU [ESPAÇO] PARA INICIAR O PRÓLOGO <<",
+            True,
+            COLOR_GREEN
+        )
+        surface.blit(btn_txt, btn_txt.get_rect(center=btn_rect.center))
+
+        footer_str = "[ENTER / ESPAÇO] Iniciar Missão   |   [ESC / BACKSPACE] Voltar ao Menu Principal"
+        f_surf = self.font_small.render(footer_str, True, COLOR_GRAY)
+        surface.blit(f_surf, f_surf.get_rect(center=(SCREEN_WIDTH // 2, 704)))
+
+    def draw_story_intro_screen(
+        self,
+        surface: pygame.Surface,
+        story_controller: StoryIntroController
+    ) -> None:
+        """
+        Renderiza a sequência cinematográfica de 7 slides do Prólogo,
+        combinando a ilustração (Slide-X_Fase-1.jpg), o contador 01/07,
+        a caixa de legenda com word-wrap e a barra de comandos.
+        """
+        phase = story_controller.phase
+        slide = story_controller.current_slide
+        if phase is None or slide is None:
+            return
+
+        # Cabeçalho discreto com Título da Fase e Progresso (01/07 .. 07/07)
+        header_rect = pygame.Rect(60, 18, SCREEN_WIDTH - 120, 38)
+        pygame.draw.rect(surface, (16, 20, 34), header_rect, border_radius=6)
+        pygame.draw.rect(surface, COLOR_DARK_GRAY, header_rect, width=1, border_radius=6)
+
+        h_left = self.font_hud.render(f"CAMPANHA: {phase.title}", True, COLOR_CYAN)
+        surface.blit(h_left, (header_rect.x + 18, header_rect.y + 9))
+
+        prog_str = f"SLIDE {story_controller.progress_label}"
+        h_right = self.font_hud.render(prog_str, True, COLOR_GOLD)
+        surface.blit(h_right, h_right.get_rect(midright=(header_rect.right - 18, header_rect.centery)))
+
+        # Área principal da Ilustração do Slide (preservando proporção sem distorção)
+        img_frame = pygame.Rect(60, 66, SCREEN_WIDTH - 120, 430)
+        pygame.draw.rect(surface, (6, 8, 14), img_frame, border_radius=8)
+        pygame.draw.rect(surface, COLOR_CYAN, img_frame, width=2, border_radius=8)
+
+        assets = AssetManager.get_instance()
+        slide_surf, err_msg = assets.get_campaign_image(
+            slide.image_path,
+            max_width=img_frame.width - 16,
+            max_height=img_frame.height - 16
+        )
+
+        if slide_surf is not None:
+            s_rect = slide_surf.get_rect(center=img_frame.center)
+            surface.blit(slide_surf, s_rect)
+            pygame.draw.rect(surface, COLOR_DARK_GRAY, s_rect.inflate(4, 4), width=1)
+        else:
+            pygame.draw.rect(surface, COLOR_RED, img_frame, width=2, border_radius=8)
+            err_title = self.font_subtitle.render(
+                f"ERRO AO CARREGAR SLIDE {story_controller.progress_label}",
+                True,
+                COLOR_RED
+            )
+            surface.blit(err_title, err_title.get_rect(center=(img_frame.centerx, img_frame.centery - 25)))
+            if err_msg:
+                wrapped_err = wrap_text_lines(err_msg, self.font_body, img_frame.width - 50)
+                for i, line in enumerate(wrapped_err[:3]):
+                    e_surf = self.font_body.render(line, True, COLOR_WHITE)
+                    surface.blit(
+                        e_surf,
+                        e_surf.get_rect(center=(img_frame.centerx, img_frame.centery + 15 + i * 24))
+                    )
+
+        # Transição rápida e limpa ao trocar de slide
+        if story_controller.transition_alpha > 0:
+            fade_surf = pygame.Surface((img_frame.width - 4, img_frame.height - 4), pygame.SRCALPHA)
+            fade_surf.fill((10, 12, 22, story_controller.transition_alpha))
+            surface.blit(fade_surf, (img_frame.x + 2, img_frame.y + 2))
+
+        # Painel Inferior de Legenda Narrativa (Alto contraste e margens confortáveis)
+        caption_box = pygame.Rect(60, 508, SCREEN_WIDTH - 120, 168)
+        pygame.draw.rect(surface, (14, 18, 30), caption_box, border_radius=10)
+        pygame.draw.rect(surface, COLOR_GOLD, caption_box, width=2, border_radius=10)
+
+        margin_x = 28
+        max_text_width = caption_box.width - (margin_x * 2)
+        wrapped_lines = wrap_text_lines(slide.text, self.font_story, max_text_width)
+
+        line_spacing = 28
+        total_text_h = len(wrapped_lines) * line_spacing
+        start_y = caption_box.y + max(20, (caption_box.height - total_text_h) // 2)
+
+        for idx, line in enumerate(wrapped_lines):
+            line_surf = self.font_story.render(line, True, COLOR_WHITE)
+            surface.blit(line_surf, (caption_box.x + margin_x, start_y + idx * line_spacing))
+
+        # Barra Inferior de Comandos da Apresentação
+        is_last = (story_controller.current_index + 1) >= story_controller.total_slides
+        if is_last:
+            cmd_hint = (
+                "ENTER/ESPAÇO: INICIAR PARTIDA | BACKSPACE: VOLTAR | ESC: PULAR HISTÓRIA"
+            )
+            hint_color = COLOR_GREEN
+        else:
+            cmd_hint = (
+                "ENTER/ESPAÇO: AVANÇAR | BACKSPACE: VOLTAR | ESC: PULAR HISTÓRIA"
+            )
+            hint_color = COLOR_YELLOW
+
+        cmd_surf = self.font_hud.render(cmd_hint, True, hint_color)
+        surface.blit(cmd_surf, cmd_surf.get_rect(center=(SCREEN_WIDTH // 2, 708)))
 
     # =========================================================================
     # BARRA DE VIDA E CINEMÁTICAS DO ASTEROID BOSS
@@ -169,7 +373,7 @@ class UIManager:
         surface.blit(c_surf, c_surf.get_rect(center=(SCREEN_WIDTH // 2, panel.y + 136)))
 
     # =========================================================================
-    # HUD DE PARTIDA (COM BARRA TÉRMICA DE SUPERAQUECIMENTO)
+    # HUD DE PARTIDA
     # =========================================================================
 
     def draw_hud(
@@ -212,7 +416,6 @@ class UIManager:
         if boss is not None and not boss.defeated:
             self.draw_boss_health_bar(surface, boss)
 
-        # Painel Inferior Esquerdo: Escudo, Armamento e Barra de Temperatura
         panel_left = pygame.Rect(18, SCREEN_HEIGHT - 114, 405, 98)
         pygame.draw.rect(surface, (16, 20, 32), panel_left, border_radius=6)
         pygame.draw.rect(surface, COLOR_DARK_GRAY, panel_left, width=1, border_radius=6)
@@ -250,7 +453,6 @@ class UIManager:
         )
         pygame.draw.rect(surface, s_color, bar_fill, border_radius=3)
 
-        # Arma + Nível de Resfriamento
         w_color = (
             COLOR_CYAN
             if weapon.level == 1
@@ -262,7 +464,6 @@ class UIManager:
         )
         surface.blit(w_surf, (28, SCREEN_HEIGHT - 73))
 
-        # Indicador e Barra de Temperatura / Superaquecimento
         heat_pct = weapon.heat_percentage
         if weapon.overheated:
             heat_txt = f"TEMP: SUPERAQUECIDA! BLOQUEADA ({weapon.overheat_timer:0.1f}s)"
@@ -285,7 +486,6 @@ class UIManager:
             h_bar_fill = pygame.Rect(28, SCREEN_HEIGHT - 32, int(382 * h_ratio), 8)
             pygame.draw.rect(surface, h_color, h_bar_fill, border_radius=3)
 
-        # Painel Inferior Direito: Vida Extra e Poder Sônico [Tecla Q]
         panel_right = pygame.Rect(SCREEN_WIDTH - 388, SCREEN_HEIGHT - 92, 370, 76)
         pygame.draw.rect(surface, (16, 20, 32), panel_right, border_radius=6)
         pygame.draw.rect(surface, COLOR_DARK_GRAY, panel_right, width=1, border_radius=6)
@@ -399,11 +599,9 @@ class UIManager:
         self.draw_notifications(surface, start_y=655)
 
     def draw_controls_screen(self, surface: pygame.Surface) -> None:
-        """Renderiza a tela 'COMO JOGAR / CONTROLES' acessível no lobby."""
         title_surf = self.font_title.render("COMO JOGAR — CONTROLES E TÁTICAS", True, COLOR_CYAN)
         surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 55)))
 
-        # Painel de Comandos
         cmd_panel = pygame.Rect(70, 95, SCREEN_WIDTH - 140, 290)
         pygame.draw.rect(surface, (16, 22, 38), cmd_panel, border_radius=10)
         pygame.draw.rect(surface, COLOR_CYAN, cmd_panel, width=2, border_radius=10)
@@ -434,7 +632,6 @@ class UIManager:
                 (cmd_panel.x + 430, row_y)
             )
 
-        # Painel de Dicas de Sobrevivência e Mecânicas
         tips_panel = pygame.Rect(70, 405, SCREEN_WIDTH - 140, 235)
         pygame.draw.rect(surface, (18, 20, 34), tips_panel, border_radius=10)
         pygame.draw.rect(surface, COLOR_GOLD, tips_panel, width=2, border_radius=10)
@@ -458,7 +655,6 @@ class UIManager:
                 (tips_panel.x + 24, tips_panel.y + 52 + i * 24)
             )
 
-        # Botão de Fechar e Retornar ao Lobby
         btn_rect = pygame.Rect(SCREEN_WIDTH // 2 - 260, 662, 520, 46)
         pygame.draw.rect(surface, (20, 48, 36), btn_rect, border_radius=8)
         pygame.draw.rect(surface, COLOR_GREEN, btn_rect, width=2, border_radius=8)
@@ -467,7 +663,7 @@ class UIManager:
         surface.blit(back_surf, back_surf.get_rect(center=btn_rect.center))
 
     # =========================================================================
-    # SAVES E LOJA (7 ITENS COM JANELA DESLIZANTE)
+    # SAVES E LOJA
     # =========================================================================
 
     def draw_save_slots_screen(
@@ -616,7 +812,6 @@ class UIManager:
         store_items: List[Dict[str, Any]],
         selected_index: int
     ) -> None:
-        """Renderiza a Loja com janela deslizante para exibir os 7 itens claramente."""
         title_surf = self.font_title.render("LOJA DE MELHORIAS E HABILIDADES", True, COLOR_GOLD)
         surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 40)))
 
@@ -630,7 +825,6 @@ class UIManager:
             self.font_hud.render(prof_bar, True, COLOR_CYAN).get_rect(center=(SCREEN_WIDTH // 2, 78))
         )
 
-        # Janela deslizante de até 5 itens visíveis por vez (de um total de 7)
         max_visible = 5
         total_items = len(store_items)
         start_idx = max(0, min(selected_index - 2, max(0, total_items - max_visible)))

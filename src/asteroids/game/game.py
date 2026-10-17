@@ -1,6 +1,7 @@
 """
 Controlador principal de estados, simulação e renderização (game.py).
-Inclui Tela de Controles no Lobby, Superaquecimento de Armas e Boss 1500 HP.
+Integra Seleção de Fases da Campanha (Prólogo), Introdução Narrativa de 7 Slides,
+Tela de Controles no Lobby, Superaquecimento de Armas e Boss 1500 HP.
 """
 
 import array
@@ -39,6 +40,7 @@ from asteroids.core.assets_manager import AssetManager
 from asteroids.database.repository import DatabaseManager
 from asteroids.systems.save_manager import SaveManager
 from asteroids.systems.scoring import ScoreManager
+from asteroids.systems.campaign_manager import CampaignManager, CampaignPhase
 from asteroids.systems.collision_system import (
     DEBUG_COLLISIONS,
     toroidal_distance_sq,
@@ -47,6 +49,7 @@ from asteroids.systems.collision_system import (
 from asteroids.ui.shop import ShopManager
 from asteroids.ui.boss_intro import BossIntroSequence
 from asteroids.ui.victory import VictorySequence
+from asteroids.ui.story_intro import StoryIntroController
 from asteroids.ui.hud import UIManager
 from asteroids.entities.coin import Coin, CoinSpawner
 from asteroids.entities.player import Player
@@ -202,6 +205,8 @@ class AsteroidsGame:
         self.db = DatabaseManager()
         self.save_manager = SaveManager(self.db)
         self.shop_manager = ShopManager(self.db)
+        self.campaign_manager = CampaignManager()
+        self.story_intro = StoryIntroController()
         self.scoring = ScoreManager()
         self.ui = UIManager()
         self.sfx = SoundEffects()
@@ -216,6 +221,7 @@ class AsteroidsGame:
         self.shop_cursor_index: int = 0
         self.ranking_only_active_save: bool = False
 
+        self.current_phase_id: str = "phase_1"
         self.current_run_id: str = ""
         self.boss_encounter_triggered: bool = False
         self.boss_reward_claimed: bool = False
@@ -260,7 +266,44 @@ class AsteroidsGame:
         """Fecha a tela de controles e retorna ao lobby principal."""
         self.state = "MENU"
 
+    def open_phase_select_screen(self) -> None:
+        """
+        Encaminha o jogador para a tela de seleção de fases da campanha,
+        garantindo que exista um slot de salvamento ativo.
+        """
+        if not self.save_manager.has_active_save():
+            empty_slot = self.save_manager.get_first_empty_slot_number()
+            if empty_slot is not None:
+                self.ui.notify("Crie um perfil antes de selecionar uma fase!", COLOR_YELLOW)
+                self._open_create_save_screen(empty_slot)
+            else:
+                self.state = "SAVE_SLOTS"
+            return
+
+        self.save_manager.refresh_active_profile()
+        self.state = "PHASE_SELECT"
+
+    def select_phase_and_start_intro(
+        self, phase: Optional[CampaignPhase] = None
+    ) -> bool:
+        """
+        Seleciona a fase (ex: Prólogo) e inicia sua introdução narrativa de 7 slides.
+        Durante a narrativa, a simulação de combate permanece inativa.
+        """
+        target_phase = phase or self.campaign_manager.get_selected_phase()
+        if target_phase is None or not target_phase.available:
+            return False
+
+        self.current_phase_id = target_phase.phase_id
+        self.story_intro.start(target_phase)
+        self.state = "STORY_INTRO"
+        return True
+
     def start_new_game(self) -> None:
+        """
+        Inicializa efetivamente a partida da fase selecionada, aplicando
+        as melhorias permanentes e o inventário do save ativo.
+        """
         if not self.save_manager.has_active_save():
             empty_slot = self.save_manager.get_first_empty_slot_number()
             if empty_slot is not None:
@@ -345,7 +388,6 @@ class AsteroidsGame:
         return True
 
     def _fire_player_weapon(self) -> None:
-        """Executa tentativa de tiro e verifica se a arma acabou de superaquecer."""
         projectiles = self.player.try_shoot()
         if projectiles:
             for p in projectiles:
@@ -419,6 +461,10 @@ class AsteroidsGame:
 
             if self.state == "MENU":
                 self._handle_menu_events(event)
+            elif self.state == "PHASE_SELECT":
+                self._handle_phase_select_events(event)
+            elif self.state == "STORY_INTRO":
+                self._handle_story_intro_events(event)
             elif self.state == "CONTROLS":
                 self._handle_controls_events(event)
             elif self.state == "SAVE_SLOTS":
@@ -446,7 +492,8 @@ class AsteroidsGame:
             self.open_controls_screen()
         elif event.key == pygame.K_RETURN:
             if self.menu_index in (0, 1):
-                self.start_new_game()
+                # Encaminha para a Seleção de Fases (Prólogo) em vez de iniciar direto
+                self.open_phase_select_screen()
             elif self.menu_index == 2:
                 self.confirm_delete_slot = None
                 self.state = "SAVE_SLOTS"
@@ -472,6 +519,26 @@ class AsteroidsGame:
                 self.open_controls_screen()
             elif self.menu_index == 7:
                 self.quit_game()
+
+    def _handle_phase_select_events(self, event: pygame.event.Event) -> None:
+        if event.key in (pygame.K_LEFT, pygame.K_UP):
+            self.campaign_manager.move_selection(-1)
+        elif event.key in (pygame.K_RIGHT, pygame.K_DOWN):
+            self.campaign_manager.move_selection(1)
+        elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+            self.select_phase_and_start_intro()
+        elif event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE, pygame.K_m):
+            self.state = "MENU"
+
+    def _handle_story_intro_events(self, event: pygame.event.Event) -> None:
+        if event.key in (pygame.K_RETURN, pygame.K_SPACE):
+            if self.story_intro.next_slide_or_finish():
+                self.start_new_game()
+        elif event.key in (pygame.K_BACKSPACE, pygame.K_LEFT):
+            self.story_intro.previous_slide()
+        elif event.key == pygame.K_ESCAPE:
+            if self.story_intro.skip_to_gameplay():
+                self.start_new_game()
 
     def _handle_controls_events(self, event: pygame.event.Event) -> None:
         if event.key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_BACKSPACE, pygame.K_c, pygame.K_m):
@@ -529,6 +596,7 @@ class AsteroidsGame:
             )
             self.ui.notify(msg, COLOR_GREEN if ok else COLOR_RED)
             if ok:
+                # Retorna ao menu principal após criar o save (sem iniciar partida automaticamente)
                 self.state = "MENU"
         else:
             if len(self.typed_profile_name) < 16 and event.unicode.isprintable():
@@ -646,6 +714,10 @@ class AsteroidsGame:
     def update_simulation(self, dt: float) -> None:
         self.particles = [p for p in self.particles if p.update(dt)]
         self.ui.update_notifications(dt)
+
+        if self.state == "STORY_INTRO":
+            self.story_intro.update(dt)
+            return
 
         if self.state not in self.ACTIVE_SIMULATION_STATES:
             return
@@ -1029,6 +1101,17 @@ class AsteroidsGame:
                 self.menu_index,
                 self.MENU_OPTIONS
             )
+
+        elif self.state == "PHASE_SELECT":
+            self.ui.draw_phase_select_screen(
+                scene_surface,
+                self.campaign_manager.get_available_phases(),
+                self.campaign_manager.selected_phase_index,
+                self.save_manager.active_profile
+            )
+
+        elif self.state == "STORY_INTRO":
+            self.ui.draw_story_intro_screen(scene_surface, self.story_intro)
 
         elif self.state == "CONTROLS":
             self.ui.draw_controls_screen(scene_surface)

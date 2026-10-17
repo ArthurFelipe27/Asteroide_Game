@@ -1,8 +1,7 @@
 """
 Módulo gerenciador de recursos gráficos (AssetManager).
-Carrega os sprites em pixel art uma única vez, remove fundos sólidos de borda
-preservando contornos internos, mantém a proporção sem suavização (nearest-neighbor)
-e armazena todas as superfícies em cache.
+Carrega os sprites em pixel art e as ilustrações de campanha uma única vez,
+mantém a proporção sem suavização (nearest-neighbor) e armazena em cache.
 """
 
 from collections import deque
@@ -14,7 +13,7 @@ from asteroids.core.paths import PROJECT_ROOT, SPRITES_DIR
 
 
 class AssetManager:
-    """Singleton de carregamento e cache de sprites em Pixel Art."""
+    """Singleton de carregamento e cache de sprites e imagens de campanha."""
 
     _instance: Optional["AssetManager"] = None
 
@@ -60,6 +59,9 @@ class AssetManager:
     def __init__(self) -> None:
         self._raw_cache: Dict[str, Optional[pygame.Surface]] = {}
         self._scaled_cache: Dict[Tuple[str, int, int], pygame.Surface] = {}
+        self._campaign_raw_cache: Dict[str, Optional[pygame.Surface]] = {}
+        self._campaign_scaled_cache: Dict[Tuple[str, int, int], Optional[pygame.Surface]] = {}
+        self._campaign_errors: Dict[str, str] = {}
         self._loaded = False
 
     @classmethod
@@ -87,6 +89,15 @@ class AssetManager:
         try:
             if pygame.display.get_surface() is not None:
                 return surface.convert_alpha()
+        except pygame.error:
+            pass
+        return surface.copy()
+
+    @staticmethod
+    def _safe_convert(surface: pygame.Surface) -> pygame.Surface:
+        try:
+            if pygame.display.get_surface() is not None:
+                return surface.convert()
         except pygame.error:
             pass
         return surface.copy()
@@ -219,6 +230,66 @@ class AssetManager:
         scaled = self._safe_convert_alpha(scaled)
         self._scaled_cache[cache_key] = scaled
         return scaled
+
+    # =========================================================================
+    # CARREGAMENTO DE CAPAS E SLIDES DA CAMPANHA (SEM SUAVIZAÇÃO / COM CACHE)
+    # =========================================================================
+
+    def get_campaign_image(
+        self,
+        relative_path: str,
+        max_width: int,
+        max_height: int
+    ) -> Tuple[Optional[pygame.Surface], Optional[str]]:
+        """
+        Carrega uma ilustração de campanha (capa ou slide) preservando a proporção
+        original (aspect-ratio fit) e utilizando pygame.transform.scale para manter
+        a nitidez pixel art.
+        Se o arquivo não existir, retorna (None, mensagem_de_erro_clara).
+        """
+        norm_rel = relative_path.replace("\\", "/")
+        cache_key = (norm_rel, int(max_width), int(max_height))
+        if cache_key in self._campaign_scaled_cache:
+            return self._campaign_scaled_cache[cache_key], self._campaign_errors.get(norm_rel)
+
+        full_path = PROJECT_ROOT / Path(norm_rel)
+        if norm_rel not in self._campaign_raw_cache:
+            if not full_path.exists() or not full_path.is_file():
+                err_msg = f"Imagem não encontrada no caminho esperado: {full_path}"
+                print(f"[ERRO CAMPANHA] {err_msg}")
+                self._campaign_raw_cache[norm_rel] = None
+                self._campaign_errors[norm_rel] = err_msg
+                self._campaign_scaled_cache[cache_key] = None
+                return None, err_msg
+
+            try:
+                loaded = pygame.image.load(str(full_path))
+                self._campaign_raw_cache[norm_rel] = self._safe_convert(loaded)
+                self._campaign_errors.pop(norm_rel, None)
+            except (pygame.error, OSError) as err:
+                err_msg = f"Falha ao ler imagem '{full_path}': {err}"
+                print(f"[ERRO CAMPANHA] {err_msg}")
+                self._campaign_raw_cache[norm_rel] = None
+                self._campaign_errors[norm_rel] = err_msg
+                self._campaign_scaled_cache[cache_key] = None
+                return None, err_msg
+
+        raw = self._campaign_raw_cache[norm_rel]
+        if raw is None:
+            return None, self._campaign_errors.get(norm_rel)
+
+        rw, rh = raw.get_size()
+        if rw <= 0 or rh <= 0:
+            return None, f"Dimensões inválidas na imagem: {full_path}"
+
+        scale_factor = min(max_width / float(rw), max_height / float(rh))
+        new_w = max(16, int(round(rw * scale_factor)))
+        new_h = max(16, int(round(rh * scale_factor)))
+
+        scaled = pygame.transform.scale(raw, (new_w, new_h))
+        scaled = self._safe_convert(scaled)
+        self._campaign_scaled_cache[cache_key] = scaled
+        return scaled, None
 
     @staticmethod
     def create_color_flash_surface(

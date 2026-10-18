@@ -243,19 +243,45 @@ class AssetManager:
     ) -> Tuple[Optional[pygame.Surface], Optional[str]]:
         """
         Carrega uma ilustração de campanha (capa ou slide) preservando a proporção
-        original (aspect-ratio fit) e utilizando pygame.transform.scale para manter
-        a nitidez pixel art.
-        Se o arquivo não existir, retorna (None, mensagem_de_erro_clara).
+        original e compatível com PyInstaller (_internal / assets / caminhos diretos).
         """
+        import sys
         norm_rel = relative_path.replace("\\", "/")
         cache_key = (norm_rel, int(max_width), int(max_height))
         if cache_key in self._campaign_scaled_cache:
             return self._campaign_scaled_cache[cache_key], self._campaign_errors.get(norm_rel)
 
-        full_path = PROJECT_ROOT / Path(norm_rel)
+        # Candidatos de busca para encontrar a imagem onde quer que o PyInstaller a tenha colocado
+        candidate_paths = [
+            PROJECT_ROOT / Path(norm_rel),
+            PROJECT_ROOT / "_internal" / Path(norm_rel),
+            # Variações caso a pasta 'sprites' tenha sido omitida no empacotamento
+            PROJECT_ROOT / Path(norm_rel.replace("sprites/", "")),
+            PROJECT_ROOT / "_internal" / Path(norm_rel.replace("sprites/", "")),
+        ]
+
+        # Se estiver em modo frozen (executável empacotado), adiciona também o _MEIPASS
+        if getattr(sys, "frozen", False):
+            base_bundle = Path(getattr(sys, "_MEIPASS", PROJECT_ROOT))
+            candidate_paths.extend([
+                base_bundle / Path(norm_rel),
+                base_bundle / "_internal" / Path(norm_rel),
+                base_bundle / Path(norm_rel.replace("sprites/", "")),
+                base_bundle / "_internal" / Path(norm_rel.replace("sprites/", "")),
+            ])
+
+        full_path = None
+        for candidate in candidate_paths:
+            if candidate.exists() and candidate.is_file():
+                full_path = candidate
+                break
+
         if norm_rel not in self._campaign_raw_cache:
-            if not full_path.exists() or not full_path.is_file():
-                err_msg = f"Imagem não encontrada no caminho esperado: {full_path}"
+            if full_path is None:
+                err_msg = (
+                    f"Imagem não encontrada no caminho esperado: {candidate_paths[0]}\n"
+                    f"Verifique se os arquivos estão em assets/sprites/campaign/ ou em _internal/."
+                )
                 print(f"[ERRO CAMPANHA] {err_msg}")
                 self._campaign_raw_cache[norm_rel] = None
                 self._campaign_errors[norm_rel] = err_msg

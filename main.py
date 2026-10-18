@@ -4,7 +4,9 @@ Inicializa e executa a aplicação a partir do pacote modular em src/asteroids.
 """
 
 import sys
+import sqlite3
 from pathlib import Path
+import pygame  
 
 SRC_DIR = Path(__file__).resolve().parent / "src"
 if str(SRC_DIR) not in sys.path:

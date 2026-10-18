@@ -1,21 +1,35 @@
 """
 Módulo central de resolução de caminhos do projeto (paths.py).
-Ancora diretórios via pathlib.Path independentemente do diretório de execução (CWD)
-e protege o banco SQLite existente e o diretório de configurações.
+Compatível com execução local (Python) e empacotamento PyInstaller (frozen).
 """
 
+import sys
 import shutil
 from pathlib import Path
 
-# src/asteroids/core/paths.py -> parents[3] é a raiz do repositório (asteroids_game/)
-PROJECT_ROOT: Path = Path(__file__).resolve().parents[3]
+# Se estiver rodando como executável compilado pelo PyInstaller:
+if getattr(sys, "frozen", False):
+    # Pasta onde está o próprio .exe (para gravar data/ e config/)
+    PROJECT_ROOT: Path = Path(sys.executable).resolve().parent
+    # Pasta temporária interna onde o PyInstaller extrai os assets embutidos
+    BUNDLE_DIR: Path = Path(getattr(sys, "_MEIPASS", PROJECT_ROOT))
+else:
+    # Execução normal via interpretador Python:
+    # src/asteroids/core/paths.py -> parents[3] é a raiz do repositório
+    PROJECT_ROOT = Path(__file__).resolve().parents[3]
+    BUNDLE_DIR = PROJECT_ROOT
+
 SRC_DIR: Path = PROJECT_ROOT / "src"
-ASSETS_DIR: Path = PROJECT_ROOT / "assets"
+
+# Busca assets primeiro na pasta do executável; se não achar, busca no pacote embutido
+ASSETS_DIR: Path = PROJECT_ROOT / "assets" if (PROJECT_ROOT / "assets").exists() else (BUNDLE_DIR / "assets")
 SPRITES_DIR: Path = ASSETS_DIR / "sprites"
 FONTS_DIR: Path = ASSETS_DIR / "fonts"
 SOUNDS_DIR: Path = ASSETS_DIR / "sounds"
 MUSIC_DIR: Path = SOUNDS_DIR / "music"
 SFX_DIR: Path = SOUNDS_DIR / "sfx"
+
+# data/ e config/ devem SEMPRE ficar gravados na pasta real do .exe
 DATA_DIR: Path = PROJECT_ROOT / "data"
 CONFIG_DIR: Path = PROJECT_ROOT / "config"
 DOCS_DIR: Path = PROJECT_ROOT / "docs"
@@ -25,8 +39,8 @@ AUDIO_SETTINGS_PATH: Path = CONFIG_DIR / "audio_settings.json"
 
 def resolve_and_migrate_database_path() -> str:
     """
-    Garante que o diretório 'data/' exista e preserva o banco 'asteroids.db'
-    caso ele ainda esteja na raiz do projeto.
+    Garante a criação da pasta data/ junto ao executável e realiza a migração
+    do banco asteroids.db caso ele ainda esteja na raiz.
     """
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     target_db = DATA_DIR / "asteroids.db"

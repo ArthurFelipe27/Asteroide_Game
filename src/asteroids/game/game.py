@@ -1,15 +1,13 @@
 """
-Controlador principal de estados, simulação, áudio e renderização (game.py).
-Integra Configurações de Áudio (0-10), Trilha do Lobby (Waiting_for_the_Burn.mp3),
-Modal de Créditos (Tutu), Trilha do Prólogo (Gravity_of_the_Titan.mp3),
-Campanha de 7 Slides, Superaquecimento e Boss de 1500 HP.
+Controlador principal de estados, simulação, áudio, conquistas, fragmentos
+narrativos e renderização (game.py).
 """
 
 import math
 import random
 import sys
 import uuid
-from typing import List, Optional, Set
+from typing import List, Optional, Set, Tuple, Dict, Any
 import pygame
 
 from asteroids.core.settings import (
@@ -38,13 +36,17 @@ from asteroids.core.settings import (
     COLOR_GREEN,
     COLOR_PURPLE
 )
-from asteroids.core.assets_manager import AssetManager
+from asteroids.core.asset_manager import AssetManager
 from asteroids.core.audio_settings import AudioSettings
 from asteroids.core.audio_manager import AudioManager
 from asteroids.database.repository import DatabaseManager
 from asteroids.systems.save_manager import SaveManager
 from asteroids.systems.scoring import ScoreManager
 from asteroids.systems.campaign_manager import CampaignManager, CampaignPhase
+from asteroids.systems.achievement_manager import (
+    AchievementAndLoreSystem,
+    AchievementDefinition
+)
 from asteroids.systems.collision_system import (
     DEBUG_COLLISIONS,
     toroidal_distance_sq,
@@ -57,6 +59,11 @@ from asteroids.ui.story_intro import StoryIntroController
 from asteroids.ui.music_notification import MusicCreditModal
 from asteroids.ui.hud import UIManager
 from asteroids.entities.coin import Coin, CoinSpawner
+from asteroids.entities.lore_fragment import (
+    LoreFragmentDefinition,
+    LoreFragmentItem,
+    LoreFragmentSpawner
+)
 from asteroids.entities.player import Player
 from asteroids.entities.asteroid import Asteroid, spawn_edge_asteroid
 from asteroids.entities.projectile import Projectile
@@ -96,24 +103,11 @@ class Particle:
         )
 
 
-# Alias de compatibilidade retroativa
 SoundEffects = AudioManager
 
 
 class AsteroidsGame:
     """Controlador principal do jogo Asteroids 2D."""
-
-    MENU_OPTIONS = [
-        "1. JOGAR",
-        "2. CONTINUAR PROGRESSO",
-        "3. SELECIONAR SAVE",
-        "4. CRIAR SAVE",
-        "5. LOJA DE MELHORIAS",
-        "6. RANKING (TOP 10)",
-        "7. COMO JOGAR / CONTROLES",
-        "8. CONFIGURAÇÕES DE ÁUDIO",
-        "9. SAIR"
-    ]
 
     ACTIVE_SIMULATION_STATES = (
         "PLAYING",
@@ -131,7 +125,9 @@ class AsteroidsGame:
         "CREATE_SAVE",
         "SHOP",
         "HIGH_SCORES",
-        "PHASE_SELECT"
+        "PHASE_SELECT",
+        "COLLECTION",
+        "CREDITS"
     )
 
     def __init__(self) -> None:
@@ -146,6 +142,7 @@ class AsteroidsGame:
         self.save_manager = SaveManager(self.db)
         self.shop_manager = ShopManager(self.db)
         self.campaign_manager = CampaignManager()
+        self.achievement_system = AchievementAndLoreSystem(self.db)
         self.story_intro = StoryIntroController()
         self.scoring = ScoreManager()
         self.ui = UIManager()
@@ -167,14 +164,25 @@ class AsteroidsGame:
         self.shop_cursor_index: int = 0
         self.ranking_only_active_save: bool = False
 
+        # Estados da nova seção "Fragmentos & Conquistas"
+        self.collection_tab: int = 0  # 0 = Conquistas, 1 = Fragmentos
+        self.collection_cursor_index: int = 0
+        self.reading_fragment: Optional[Dict[str, Any]] = None
+
+        # Controle de sessão de campanha vs retorno da loja
+        self.in_campaign_session: bool = False
+        self.shop_opened_from_session: bool = False
+
         self.current_phase_id: str = "phase_1"
         self.current_run_id: str = ""
         self.boss_encounter_triggered: bool = False
         self.boss_reward_claimed: bool = False
+        self.boss_fight_hull_damaged: bool = False
         self.boss: Optional[AsteroidBoss] = None
         self.boss_intro = BossIntroSequence()
         self.victory_seq = VictorySequence()
         self._destroyed_asteroid_ids: Set[int] = set()
+        self._destroyed_ufo_ids: Set[int] = set()
 
         self.high_score = 0
         self.last_committed_session_coins = 0
@@ -189,10 +197,12 @@ class AsteroidsGame:
         self.boss_debris_group = pygame.sprite.Group()
         self.powerups_group = pygame.sprite.Group()
         self.coins_group = pygame.sprite.Group()
+        self.fragments_group = pygame.sprite.Group()
 
         self.ufo_spawner = UFOSpawner()
         self.powerup_spawner = PowerUpSpawner(POWERUP_SPAWN_INTERVAL, POWERUP_SPAWN_CHANCE)
         self.coin_spawner = CoinSpawner(COIN_SPAWN_INTERVAL, COIN_SPAWN_CHANCE)
+        self.fragment_spawner = LoreFragmentSpawner(interval=18.0, chance=0.75)
         self.particles: List[Particle] = []
         self.spawn_timer = 0.0
 
@@ -201,19 +211,74 @@ class AsteroidsGame:
         else:
             self._activate_lobby_music_if_needed()
 
+    # =========================================================================
+    # MENU PRINCIPAL DINÂMICO E GERENCIAMENTO DE SESSÃO
+    # =========================================================================
+
+    def get_main_menu_items(self) -> List[Tuple[str, str]]:
+        """
+        Constrói as opções do Menu Principal dinamicamente:
+        - 'Continuar Save' só aparece quando há um save ativo com progresso persistido.
+        - 'Criar Save' fica consolidado dentro de 'Selecionar Save'.
+        """
+        profile = self.save_manager.active_profile
+        has_continue = bool(profile and profile.get("has_campaign_progress", False))
+
+        items: List[Tuple[str, str]] = [("play", "Jogar")]
+        if has_continue:
+            items.append(("continue_save", "Continuar Save"))
+
+        items.extend([
+            ("select_save", "Selecionar Save"),
+            ("shop", "Loja de Melhorias"),
+            ("collection", "Fragmentos & Conquistas"),
+            ("settings", "Configuração"),
+            ("controls", "Como Jogar / Controles"),
+            ("ranking", "Ranking (Top 10)"),
+            ("credits", "Créditos"),
+            ("quit", "Sair")
+        ])
+        return items
+
+    @property
+    def MENU_OPTIONS(self) -> List[str]:
+        return [
+            f"{idx + 1}. {label}"
+            for idx, (_, label) in enumerate(self.get_main_menu_items())
+        ]
+
+    def _notify_unlocked_achievements(
+        self, unlocked_list: List[AchievementDefinition]
+    ) -> None:
+        for ach in unlocked_list:
+            self.sfx.play_powerup()
+            self.ui.notify(f"CONQUISTA DESBLOQUEADA: {ach.name}!", COLOR_GOLD, 3.4)
+
+    def _notify_unlocked_fragment(
+        self, frag_def: Optional[LoreFragmentDefinition], is_reward: bool = False
+    ) -> None:
+        if frag_def is None:
+            return
+        self.sfx.play_powerup()
+        prefix = "RECOMPENSA NARRATIVA" if is_reward else "FRAGMENTO COLETADO"
+        self.ui.notify(f"{prefix}: {frag_def.title}", COLOR_CYAN, 3.4)
+
     def _activate_lobby_music_if_needed(self, force_restart: bool = False) -> None:
-        """
-        Garante a reprodução da música do lobby (Waiting_for_the_Burn.mp3).
-        Exibe o modal de créditos ('WAITING FOR THE BURN' - 'Tutu') somente
-        quando a faixa efetivamente inicia uma nova sessão de reprodução.
-        """
         started_new = self.audio_manager.ensure_lobby_music(force_restart=force_restart)
         if started_new:
             self.music_modal.trigger(LOBBY_MUSIC_TITLE, LOBBY_MUSIC_AUTHOR)
 
     def return_to_lobby(self) -> None:
-        """Retorna ao lobby principal e reativa a música do lobby se necessário."""
+        """
+        Encerra o contexto temporário da sessão de partida anterior e retorna
+        ao Menu Principal (Situação B).
+        """
+        self.in_campaign_session = False
+        self.shop_opened_from_session = False
+        self.reading_fragment = None
         self.state = "MENU"
+        menu_items = self.get_main_menu_items()
+        self.menu_index = max(0, min(self.menu_index, len(menu_items) - 1))
         self._activate_lobby_music_if_needed()
 
     def _open_create_save_screen(self, slot_number: int) -> None:
@@ -228,15 +293,53 @@ class AsteroidsGame:
     def close_controls_screen(self) -> None:
         self.state = "MENU"
 
+    def open_credits_screen(self) -> None:
+        self.state = "CREDITS"
+
+    def close_credits_screen(self) -> None:
+        self.state = "MENU"
+
+    def open_collection_screen(self) -> None:
+        """Abre a seção 'Fragmentos & Conquistas' associada ao save ativo."""
+        if not self.save_manager.has_active_save():
+            self.ui.notify(
+                "Selecione ou crie um save antes de consultar Fragmentos & Conquistas!",
+                COLOR_YELLOW
+            )
+            self.state = "SAVE_SLOTS"
+            return
+
+        self.save_manager.refresh_active_profile()
+        self.collection_tab = 0
+        self.collection_cursor_index = 0
+        self.reading_fragment = None
+        self.state = "COLLECTION"
+
     def open_audio_settings_screen(self, origin_state: str = "MENU") -> None:
-        """Abre a tela de configurações de áudio preservando a música atual."""
         self.previous_menu_state = origin_state
         self.audio_cursor_index = 0
         self.state = "AUDIO_SETTINGS"
 
     def close_audio_settings_screen(self) -> None:
-        """Fecha a tela de configurações de áudio e retorna ao menu anterior."""
         self.state = self.previous_menu_state
+
+    def open_shop_from_session(self) -> None:
+        """
+        Abre a loja a partir da tela de Fim de Jogo preservando o contexto
+        da sessão atual (Situação A).
+        """
+        self.save_manager.refresh_active_profile()
+        self.shop_opened_from_session = True
+        self.previous_menu_state = "GAME_OVER"
+        self.state = "SHOP"
+
+    def resume_match_from_session_shop(self) -> None:
+        """
+        Retorna da loja diretamente para o fluxo da partida sem exibir
+        novamente os slides introdutórios (Situação A).
+        """
+        self.shop_opened_from_session = False
+        self.start_new_game()
 
     def open_phase_select_screen(self) -> None:
         if not self.save_manager.has_active_save():
@@ -254,15 +357,16 @@ class AsteroidsGame:
     def select_phase_and_start_intro(
         self, phase: Optional[CampaignPhase] = None
     ) -> bool:
-        """
-        Seleciona a fase (Prólogo), interrompe a música do lobby e inicia os 7 slides
-        narrativos (a música Gravity_of_the_Titan.mp3 só começa quando o gameplay inicia).
-        """
         target_phase = phase or self.campaign_manager.get_selected_phase()
         if target_phase is None or not target_phase.available:
             return False
 
         self.current_phase_id = target_phase.phase_id
+        if self.save_manager.has_active_save():
+            save_id = int(self.save_manager.active_profile["id"])
+            self.db.mark_phase_started(save_id, self.current_phase_id)
+            self.save_manager.refresh_active_profile()
+
         self.music_modal.clear()
         self.audio_manager.stop_music()
         self.story_intro.start(target_phase)
@@ -271,8 +375,7 @@ class AsteroidsGame:
 
     def start_new_game(self) -> None:
         """
-        Inicializa o gameplay da fase selecionada e inicia a música da fase
-        (Gravity_of_the_Titan.mp3 para o Prólogo).
+        Inicializa o gameplay da fase selecionada e ativa a sessão de campanha.
         """
         if not self.save_manager.has_active_save():
             empty_slot = self.save_manager.get_first_empty_slot_number()
@@ -283,15 +386,22 @@ class AsteroidsGame:
                 self.state = "SAVE_SLOTS"
             return
 
+        save_id = int(self.save_manager.active_profile["id"])
+        self.db.mark_phase_started(save_id, self.current_phase_id)
+
         profile = self.save_manager.refresh_active_profile()
         unlocked = profile.get("upgrades", []) if profile else []
         extra_life_units = int(profile.get("extra_life", 0)) if profile else 0
 
+        self.in_campaign_session = True
+        self.shop_opened_from_session = False
         self.current_run_id = uuid.uuid4().hex
         self.boss_encounter_triggered = False
         self.boss_reward_claimed = False
+        self.boss_fight_hull_damaged = False
         self.boss = None
         self._destroyed_asteroid_ids.clear()
+        self._destroyed_ufo_ids.clear()
 
         self.scoring.reset()
         self.player.reset(
@@ -305,10 +415,12 @@ class AsteroidsGame:
         self.boss_debris_group.empty()
         self.powerups_group.empty()
         self.coins_group.empty()
+        self.fragments_group.empty()
 
         self.ufo_spawner.reset()
         self.powerup_spawner.reset()
         self.coin_spawner.reset()
+        self.fragment_spawner.reset()
         self.particles.clear()
 
         self.high_score = int(profile["high_score"]) if profile else 0
@@ -358,6 +470,32 @@ class AsteroidsGame:
 
         for frag in ast.split():
             self.asteroids_group.add(frag)
+        return True
+
+    def _destroy_ufo_entity_by_player(self, ufo: UFO) -> bool:
+        """
+        Processa a destruição válida de um OVNI pirata pelos projéteis da nave,
+        persistindo imediatamente no save ativo e avaliando conquistas ('Primeiro Sangue' e 'John Wick?').
+        """
+        ufo_id = id(ufo)
+        if ufo_id in self._destroyed_ufo_ids:
+            return False
+
+        self._destroyed_ufo_ids.add(ufo_id)
+        ufo.kill()
+        pts = self.scoring.register_ufo_destruction()
+        self.sfx.play_explosion()
+        self._spawn_explosion(
+            ufo.pos, 20, [COLOR_PURPLE, COLOR_CYAN, COLOR_WHITE], 260.0
+        )
+        self.ui.notify(f"OVNI DESTRUÍDO! +{pts} pts | +5 moedas", COLOR_PURPLE, 2.0)
+
+        if self.save_manager.has_active_save():
+            save_id = int(self.save_manager.active_profile["id"])
+            unlocked_achs = self.achievement_system.on_ufo_destroyed(save_id, count=1)
+            self.save_manager.refresh_active_profile()
+            self._notify_unlocked_achievements(unlocked_achs)
+
         return True
 
     def _fire_player_weapon(self) -> None:
@@ -424,6 +562,10 @@ class AsteroidsGame:
                 2.2
             )
 
+    # =========================================================================
+    # PROCESSAMENTO DE EVENTOS E NAVEGAÇÃO
+    # =========================================================================
+
     def handle_events(self) -> None:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
@@ -436,6 +578,10 @@ class AsteroidsGame:
                 self._handle_menu_events(event)
             elif self.state == "AUDIO_SETTINGS":
                 self._handle_audio_settings_events(event)
+            elif self.state == "COLLECTION":
+                self._handle_collection_events(event)
+            elif self.state == "CREDITS":
+                self._handle_credits_events(event)
             elif self.state == "PHASE_SELECT":
                 self._handle_phase_select_events(event)
             elif self.state == "STORY_INTRO":
@@ -458,7 +604,10 @@ class AsteroidsGame:
                 self._handle_high_scores_events(event)
 
     def _handle_menu_events(self, event: pygame.event.Event) -> None:
-        total_opts = len(self.MENU_OPTIONS)
+        menu_items = self.get_main_menu_items()
+        total_opts = len(menu_items)
+        self.menu_index = max(0, min(self.menu_index, total_opts - 1))
+
         if event.key == pygame.K_UP:
             self.menu_index = (self.menu_index - 1) % total_opts
         elif event.key == pygame.K_DOWN:
@@ -468,35 +617,77 @@ class AsteroidsGame:
         elif event.key == pygame.K_v:
             self.open_audio_settings_screen("MENU")
         elif event.key == pygame.K_RETURN:
-            if self.menu_index in (0, 1):
+            action_key, _ = menu_items[self.menu_index]
+            if action_key in ("play", "continue_save"):
+                # Sempre que iniciar pelo lobby (Jogar ou Continuar Save), segue o fluxo
+                # da campanha (Seleção de Fase -> Slides Introdutórios -> Partida)
                 self.open_phase_select_screen()
-            elif self.menu_index == 2:
+            elif action_key == "select_save":
                 self.confirm_delete_slot = None
                 self.state = "SAVE_SLOTS"
-            elif self.menu_index == 3:
-                empty_slot = self.save_manager.get_first_empty_slot_number()
-                if empty_slot is not None:
-                    self._open_create_save_screen(empty_slot)
-                else:
-                    self.ui.notify(
-                        "Todos os 3 slots estão ocupados! Exclua um save primeiro.", COLOR_RED
-                    )
-                    self.state = "SAVE_SLOTS"
-            elif self.menu_index == 4:
+            elif action_key == "shop":
                 if self.save_manager.has_active_save():
                     self.save_manager.refresh_active_profile()
+                    self.shop_opened_from_session = False
+                    self.previous_menu_state = "MENU"
                     self.state = "SHOP"
                 else:
                     self.ui.notify("Selecione ou crie um save para acessar a loja!", COLOR_YELLOW)
-            elif self.menu_index == 5:
+                    self.state = "SAVE_SLOTS"
+            elif action_key == "collection":
+                self.open_collection_screen()
+            elif action_key == "settings":
+                self.open_audio_settings_screen("MENU")
+            elif action_key == "controls":
+                self.open_controls_screen()
+            elif action_key == "ranking":
                 self._refresh_ranking_cache()
                 self.state = "HIGH_SCORES"
-            elif self.menu_index == 6:
-                self.open_controls_screen()
-            elif self.menu_index == 7:
-                self.open_audio_settings_screen("MENU")
-            elif self.menu_index == 8:
+            elif action_key == "credits":
+                self.open_credits_screen()
+            elif action_key == "quit":
                 self.quit_game()
+
+    def _handle_collection_events(self, event: pygame.event.Event) -> None:
+        if not self.save_manager.has_active_save():
+            self.return_to_lobby()
+            return
+
+        # Se estiver com o modal de leitura de um fragmento aberto
+        if self.reading_fragment is not None:
+            if event.key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_BACKSPACE, pygame.K_SPACE):
+                self.reading_fragment = None
+            return
+
+        save_id = int(self.save_manager.active_profile["id"])
+        ach_list = self.achievement_system.get_achievements_view_for_save(save_id)
+        frag_list = self.achievement_system.get_fragments_view_for_save(save_id)
+        current_list = ach_list if self.collection_tab == 0 else frag_list
+        max_len = max(1, len(current_list))
+
+        if event.key in (pygame.K_TAB, pygame.K_LEFT, pygame.K_RIGHT):
+            self.collection_tab = 1 - self.collection_tab
+            self.collection_cursor_index = 0
+        elif event.key == pygame.K_UP:
+            self.collection_cursor_index = (self.collection_cursor_index - 1) % max_len
+        elif event.key == pygame.K_DOWN:
+            self.collection_cursor_index = (self.collection_cursor_index + 1) % max_len
+        elif event.key == pygame.K_RETURN and self.collection_tab == 1:
+            selected_frag = frag_list[self.collection_cursor_index]
+            if selected_frag["is_collected"]:
+                self.reading_fragment = selected_frag
+            else:
+                self.ui.notify(
+                    "Fragmento ainda desconhecido! Continue explorando o Setor Órion.",
+                    COLOR_YELLOW,
+                    2.0
+                )
+        elif event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE, pygame.K_m):
+            self.return_to_lobby()
+
+    def _handle_credits_events(self, event: pygame.event.Event) -> None:
+        if event.key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_BACKSPACE, pygame.K_m):
+            self.close_credits_screen()
 
     def _handle_audio_settings_events(self, event: pygame.event.Event) -> None:
         if event.key == pygame.K_UP:
@@ -514,7 +705,6 @@ class AsteroidsGame:
             self.close_audio_settings_screen()
 
     def _adjust_selected_audio_control(self, delta: int) -> None:
-        """Altera em passos inteiros (0 a 10) o controle de áudio selecionado."""
         if self.audio_cursor_index == 0:
             new_val = self.audio_manager.set_music_volume_level(
                 self.audio_settings.music_volume + delta
@@ -581,11 +771,18 @@ class AsteroidsGame:
                 self._open_create_save_screen(slot_num)
             else:
                 self.save_manager.select_slot(slot_num)
+                self.reading_fragment = None
                 self.ui.notify(
-                    f"Save {slot_num} ({current_slot_data['player_name']}) carregado!",
+                    f"Save {slot_num} ({current_slot_data['player_name']}) selecionado!",
                     COLOR_GREEN
                 )
                 self.return_to_lobby()
+        elif event.key == pygame.K_j:
+            if current_slot_data is not None:
+                self.save_manager.select_slot(slot_num)
+                self.open_phase_select_screen()
+            else:
+                self._open_create_save_screen(slot_num)
         elif event.key in (pygame.K_x, pygame.K_DELETE):
             if current_slot_data is not None:
                 self.confirm_delete_slot = slot_num
@@ -594,6 +791,8 @@ class AsteroidsGame:
         elif event.key == pygame.K_l:
             if current_slot_data is not None:
                 self.save_manager.select_slot(slot_num)
+                self.shop_opened_from_session = False
+                self.previous_menu_state = "SAVE_SLOTS"
                 self.state = "SHOP"
         elif event.key == pygame.K_ESCAPE:
             self.return_to_lobby()
@@ -635,8 +834,15 @@ class AsteroidsGame:
                 self.ui.notify(msg, COLOR_GREEN)
             else:
                 self.ui.notify(msg, COLOR_RED)
+        elif event.key == pygame.K_r and self.shop_opened_from_session:
+            # Situação A: retorna da loja direto para a partida sem rever slides
+            self.resume_match_from_session_shop()
         elif event.key in (pygame.K_ESCAPE, pygame.K_m):
-            self.return_to_lobby()
+            if self.shop_opened_from_session:
+                # Situação A: retorna à tela de fim de jogo da sessão atual sem apagar contexto
+                self.state = "GAME_OVER"
+            else:
+                self.return_to_lobby()
 
     def _handle_active_gameplay_events(self, event: pygame.event.Event) -> None:
         if event.key in (pygame.K_ESCAPE, pygame.K_p):
@@ -661,16 +867,17 @@ class AsteroidsGame:
 
     def _handle_game_over_events(self, event: pygame.event.Event) -> None:
         if event.key in (pygame.K_RETURN, pygame.K_r):
+            # Continua na mesma sessão de fase: reinicia a partida sem rever slides
             self.start_new_game()
         elif event.key == pygame.K_l:
-            self.save_manager.refresh_active_profile()
-            self.state = "SHOP"
-            self._activate_lobby_music_if_needed()
+            # Situação A: abre a loja mantendo o contexto da sessão atual
+            self.open_shop_from_session()
         elif event.key == pygame.K_h:
             self._refresh_ranking_cache()
             self.state = "HIGH_SCORES"
             self._activate_lobby_music_if_needed()
         elif event.key == pygame.K_m:
+            # Situação B: encerra a sessão e volta ao menu principal
             self.return_to_lobby()
         elif event.key == pygame.K_ESCAPE:
             self.quit_game()
@@ -682,8 +889,13 @@ class AsteroidsGame:
         elif event.key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_m):
             self.return_to_lobby()
 
+    # =========================================================================
+    # TRANSIÇÕES DE CHEFE, CONQUISTAS E SIMULAÇÃO
+    # =========================================================================
+
     def _start_boss_encounter(self) -> None:
         self.boss_encounter_triggered = True
+        self.boss_fight_hull_damaged = False
         self.sfx.play_boss_alert()
 
         self.projectiles_group.empty()
@@ -718,7 +930,16 @@ class AsteroidsGame:
                 run_id=self.current_run_id,
                 coin_amount=BOSS_REWARD_COINS
             )
-            self.save_manager.refresh_active_profile()
+
+            # Avalia 'Esquiva Mestra' e concede o fragmento de recompensa do Boss
+            if save_id is not None:
+                frag_def, unlocked_achs = self.achievement_system.on_prologue_boss_defeated(
+                    save_id=save_id,
+                    hull_damage_taken=self.boss_fight_hull_damaged
+                )
+                self.save_manager.refresh_active_profile()
+                self._notify_unlocked_fragment(frag_def, is_reward=True)
+                self._notify_unlocked_achievements(unlocked_achs)
 
         self.sfx.play_explosion()
         self._spawn_explosion(
@@ -726,6 +947,27 @@ class AsteroidsGame:
         )
         self.victory_seq.start(self.boss.pos)
         self.state = "VICTORY"
+
+    def _complete_current_phase_after_victory_sequence(self) -> None:
+        """
+        Acionado quando a sequência oficial de vitória termina:
+        - Registra conclusão da fase no save ativo
+        - Desbloqueia a conquista 'O Último Guerreiro'
+        - Concede o fragmento narrativo de conclusão do Prólogo
+        """
+        if self.save_manager.has_active_save():
+            save_id = int(self.save_manager.active_profile["id"])
+            frag_def, unlocked_achs = self.achievement_system.on_phase_officially_completed(
+                save_id=save_id,
+                phase_id=self.current_phase_id
+            )
+            self.save_manager.refresh_active_profile()
+            self._notify_unlocked_fragment(frag_def, is_reward=True)
+            self._notify_unlocked_achievements(unlocked_achs)
+
+        self.boss = None
+        self.state = "PLAYING"
+        self.ui.notify("Setor limpo! Retomando navegação espacial!", COLOR_CYAN, 2.5)
 
     def update_simulation(self, dt: float) -> None:
         self.particles = [p for p in self.particles if p.update(dt)]
@@ -747,8 +989,10 @@ class AsteroidsGame:
             self.asteroids_group.update(dt)
             self.coins_group.update(dt)
             self.powerups_group.update(dt)
+            self.fragments_group.update(dt)
 
             if self.boss is not None and self.boss_intro.update(dt, self.asteroids_group, self.boss):
+                self.boss_fight_hull_damaged = False
                 self.ui.notify("ASTEROID BOSS ENTROU EM COMBATE!", COLOR_RED, 3.0)
                 self.state = "BOSS_FIGHT"
             return
@@ -769,6 +1013,7 @@ class AsteroidsGame:
         self.projectiles_group.update(dt)
         self.powerups_group.update(dt)
         self.coins_group.update(dt)
+        self.fragments_group.update(dt)
 
         new_powerup = self.powerup_spawner.try_spawn(
             dt, self.player.pos, len(self.powerups_group)
@@ -781,6 +1026,22 @@ class AsteroidsGame:
         )
         if new_coin:
             self.coins_group.add(new_coin)
+
+        # Geração de Fragmentos Narrativos Físicos (apenas os ainda não coletados pelo save)
+        if self.save_manager.has_active_save() and self.state == "PLAYING":
+            collected_keys = set(
+                self.save_manager.active_profile.get("collected_fragments", {}).keys()
+            )
+            active_frag_keys = {f.fragment_key for f in self.fragments_group}
+            new_frag = self.fragment_spawner.try_spawn(
+                dt=dt,
+                player_pos=self.player.pos,
+                phase_id=self.current_phase_id,
+                collected_keys=collected_keys,
+                active_fragment_keys=active_frag_keys
+            )
+            if new_frag is not None:
+                self.fragments_group.add(new_frag)
 
         if self.state == "PLAYING":
             self.asteroids_group.update(dt)
@@ -853,14 +1114,13 @@ class AsteroidsGame:
             self._check_collectibles_only()
 
             if self.victory_seq.update(dt):
-                self.boss = None
-                self.state = "PLAYING"
-                self.ui.notify("Setor limpo! Retomando navegação espacial!", COLOR_CYAN, 2.5)
+                self._complete_current_phase_after_victory_sequence()
 
     def _check_collectibles_only(self) -> None:
         if not self.player.alive_status:
             return
 
+        # 1. Moedas
         for coin_item in list(self.coins_group):
             if (
                 not coin_item.collected
@@ -876,6 +1136,30 @@ class AsteroidsGame:
                     )
                     self.ui.notify(f"+{added} moeda", COLOR_GOLD, 1.8)
 
+        # 2. Fragmentos Narrativos Físicos
+        for frag_item in list(self.fragments_group):
+            if (
+                not frag_item.collected
+                and self.player.pos.distance_to(frag_item.pos) <= self.player.radius + frag_item.radius
+            ):
+                frag_item.collected = True
+                frag_item.kill()
+                if self.save_manager.has_active_save():
+                    save_id = int(self.save_manager.active_profile["id"])
+                    frag_def, unlocked_achs = self.achievement_system.collect_or_award_fragment(
+                        save_id=save_id,
+                        fragment_key=frag_item.fragment_key,
+                        expected_method="space_pickup"
+                    )
+                    if frag_def is not None:
+                        self._spawn_explosion(
+                            frag_item.pos, 18, [COLOR_CYAN, COLOR_GOLD, COLOR_WHITE], 180.0
+                        )
+                        self.save_manager.refresh_active_profile()
+                        self._notify_unlocked_fragment(frag_def, is_reward=False)
+                        self._notify_unlocked_achievements(unlocked_achs)
+
+        # 3. Power-ups
         for p_item in list(self.powerups_group):
             if getattr(p_item, "collected", False):
                 continue
@@ -924,6 +1208,13 @@ class AsteroidsGame:
         return False
 
     def _handle_hostile_hit_on_player(self, reason_label: str) -> None:
+        """
+        Ordem de proteção da nave e monitoramento para a conquista 'Esquiva Mestra':
+        - Se o ESCUDO absorver integralmente o ataque, a integridade da nave NÃO foi
+          atingida (boss_fight_hull_damaged permanece False).
+        - Se não houver escudo e a nave sofrer dano real na integridade (consumindo Vida Extra
+          ou encerrando a partida), marca boss_fight_hull_damaged = True.
+        """
         if self.player.extra_life.is_invulnerable:
             return
 
@@ -939,6 +1230,10 @@ class AsteroidsGame:
                 2.5
             )
             return
+
+        # Não havia escudo disponível -> a integridade real do casco sofreu dano!
+        if self.state == "BOSS_FIGHT":
+            self.boss_fight_hull_damaged = True
 
         save_id = (
             int(self.save_manager.active_profile["id"])
@@ -990,13 +1285,7 @@ class AsteroidsGame:
                 if proj.pos.distance_to(ufo.pos) <= proj.radius + ufo.radius:
                     proj.has_hit = True
                     proj.kill()
-                    ufo.kill()
-                    pts = self.scoring.register_ufo_destruction()
-                    self.sfx.play_explosion()
-                    self._spawn_explosion(
-                        ufo.pos, 20, [COLOR_PURPLE, COLOR_CYAN, COLOR_WHITE], 260.0
-                    )
-                    self.ui.notify(f"OVNI DESTRUÍDO! +{pts} pts | +5 moedas", COLOR_PURPLE, 2.0)
+                    self._destroy_ufo_entity_by_player(ufo)
                     break
 
         if self.state == "BOSS_FIGHT" and self.boss is not None and not self.boss.defeated:
@@ -1126,6 +1415,31 @@ class AsteroidsGame:
                 self.audio_cursor_index
             )
 
+        elif self.state == "COLLECTION":
+            profile = self.save_manager.active_profile
+            ach_view = (
+                self.achievement_system.get_achievements_view_for_save(int(profile["id"]))
+                if profile
+                else []
+            )
+            frag_view = (
+                self.achievement_system.get_fragments_view_for_save(int(profile["id"]))
+                if profile
+                else []
+            )
+            self.ui.draw_fragments_and_achievements_screen(
+                scene_surface,
+                profile,
+                self.collection_tab,
+                self.collection_cursor_index,
+                ach_view,
+                frag_view,
+                self.reading_fragment
+            )
+
+        elif self.state == "CREDITS":
+            self.ui.draw_credits_screen(scene_surface)
+
         elif self.state == "PHASE_SELECT":
             self.ui.draw_phase_select_screen(
                 scene_surface,
@@ -1161,12 +1475,17 @@ class AsteroidsGame:
             if profile:
                 items = self.shop_manager.get_store_items_for_save(int(profile["id"]))
                 self.ui.draw_shop_screen(
-                    scene_surface, profile, items, self.shop_cursor_index
+                    scene_surface,
+                    profile,
+                    items,
+                    self.shop_cursor_index,
+                    return_to_session=self.shop_opened_from_session
                 )
 
         elif self.state in (*self.ACTIVE_SIMULATION_STATES, "PAUSED", "GAME_OVER"):
             self.asteroids_group.draw(scene_surface)
             self.coins_group.draw(scene_surface)
+            self.fragments_group.draw(scene_surface)
             self.powerups_group.draw(scene_surface)
             self.ufos_group.draw(scene_surface)
             self.enemy_projectiles_group.draw(scene_surface)
@@ -1263,7 +1582,6 @@ class AsteroidsGame:
                 label = "Ranking Geral (Todos os Perfis)"
             self.ui.draw_high_scores(scene_surface, self.top_scores_cache, label)
 
-        # Exibe o modal de créditos musicais nos estados de Lobby/Menus se ativo
         if self.state in self.LOBBY_GROUP_STATES:
             self.ui.draw_music_credit_modal(scene_surface, self.music_modal)
 

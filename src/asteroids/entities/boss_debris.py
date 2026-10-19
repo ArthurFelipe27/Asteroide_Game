@@ -1,4 +1,4 @@
-"""
+﻿"""
 Módulo da entidade BossDebris (Detritos lançados pelo Asteroid Boss).
 Utiliza sprite em pixel art derivado da textura vulcânica do Boss.
 """
@@ -16,7 +16,7 @@ from asteroids.core.settings import (
     COLOR_ORANGE,
     COLOR_YELLOW
 )
-from asteroids.core.assets_manager import AssetManager
+from asteroids.core.asset_manager import AssetManager
 
 
 class BossDebris(pygame.sprite.Sprite):

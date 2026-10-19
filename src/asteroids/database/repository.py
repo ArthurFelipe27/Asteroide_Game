@@ -1,13 +1,14 @@
 """
 Módulo responsável pela persistência de dados em SQLite.
 Gerencia perfis (save_slots), melhorias permanentes (upgrades),
-inventário de consumíveis (consumables), eventos idempotentes de recompensa
-(reward_events) e histórico completo de partidas (scores).
+inventário de consumíveis (consumables), conquistas (achievements),
+fragmentos narrativos (collected_fragments), progresso de fases (campaign_progress),
+eventos idempotentes de recompensa (reward_events) e histórico de partidas (scores).
 """
 
 import sqlite3
 from datetime import datetime
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Any, Optional, Tuple, Set
 from asteroids.core.settings import (
     DB_PATH,
     MAX_SAVE_SLOTS,
@@ -20,7 +21,7 @@ from asteroids.core.settings import (
 
 
 class DatabaseManager:
-    """Gerencia conexões, migrações não-destrutivas e transações SQLite."""
+    """Gerencia conexões, migrações incrementais não-destrutivas e transações SQLite."""
 
     def __init__(self, db_path: str = DB_PATH) -> None:
         self.db_path = db_path
@@ -34,7 +35,8 @@ class DatabaseManager:
 
     def initialize_database(self) -> bool:
         """
-        Cria tabelas e aplica migrações não-destrutivas preservando dados existentes.
+        Cria tabelas e aplica migrações não-destrutivas preservando todos os saves
+        e dados anteriores.
         """
         create_saves_sql = """
         CREATE TABLE IF NOT EXISTS save_slots (
@@ -42,6 +44,7 @@ class DatabaseManager:
             slot_number INTEGER NOT NULL UNIQUE CHECK (slot_number BETWEEN 1 AND 3),
             player_name TEXT NOT NULL,
             coins INTEGER NOT NULL DEFAULT 0 CHECK (coins >= 0),
+            total_ufos_destroyed INTEGER NOT NULL DEFAULT 0 CHECK (total_ufos_destroyed >= 0),
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
@@ -83,6 +86,42 @@ class DatabaseManager:
         );
         """
 
+        create_achievements_sql = """
+        CREATE TABLE IF NOT EXISTS achievements (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            save_id INTEGER NOT NULL,
+            achievement_key TEXT NOT NULL,
+            unlocked_at TEXT NOT NULL,
+            UNIQUE(save_id, achievement_key),
+            FOREIGN KEY (save_id) REFERENCES save_slots(id) ON DELETE CASCADE
+        );
+        """
+
+        create_fragments_sql = """
+        CREATE TABLE IF NOT EXISTS collected_fragments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            save_id INTEGER NOT NULL,
+            fragment_key TEXT NOT NULL,
+            collected_at TEXT NOT NULL,
+            UNIQUE(save_id, fragment_key),
+            FOREIGN KEY (save_id) REFERENCES save_slots(id) ON DELETE CASCADE
+        );
+        """
+
+        create_campaign_progress_sql = """
+        CREATE TABLE IF NOT EXISTS campaign_progress (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            save_id INTEGER NOT NULL,
+            phase_id TEXT NOT NULL,
+            started INTEGER NOT NULL DEFAULT 0,
+            completed INTEGER NOT NULL DEFAULT 0,
+            started_at TEXT DEFAULT NULL,
+            completed_at TEXT DEFAULT NULL,
+            UNIQUE(save_id, phase_id),
+            FOREIGN KEY (save_id) REFERENCES save_slots(id) ON DELETE CASCADE
+        );
+        """
+
         create_scores_sql = """
         CREATE TABLE IF NOT EXISTS scores (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -113,22 +152,42 @@ class DatabaseManager:
             cursor.execute(create_upgrades_sql)
             cursor.execute(create_consumables_sql)
             cursor.execute(create_reward_events_sql)
+            cursor.execute(create_achievements_sql)
+            cursor.execute(create_fragments_sql)
+            cursor.execute(create_campaign_progress_sql)
             cursor.execute(create_scores_sql)
 
-            # Migrações não-destrutivas na tabela 'scores' para bancos de versões anteriores
+            # Migração incremental na tabela 'scores' para bancos antigos
             cursor.execute("PRAGMA table_info(scores);")
-            existing_cols = {row["name"] for row in cursor.fetchall()}
-
-            migrations = [
+            existing_score_cols = {row["name"] for row in cursor.fetchall()}
+            score_migrations = [
                 ("save_id", "INTEGER DEFAULT NULL REFERENCES save_slots(id) ON DELETE CASCADE"),
                 ("run_id", "TEXT DEFAULT NULL"),
                 ("ufos_destroyed", "INTEGER NOT NULL DEFAULT 0"),
                 ("bosses_defeated", "INTEGER NOT NULL DEFAULT 0"),
                 ("coins_earned", "INTEGER NOT NULL DEFAULT 0")
             ]
-            for col_name, col_def in migrations:
-                if col_name not in existing_cols:
+            for col_name, col_def in score_migrations:
+                if col_name not in existing_score_cols:
                     cursor.execute(f"ALTER TABLE scores ADD COLUMN {col_name} {col_def};")
+
+            # Migração incremental na tabela 'save_slots' para contador persistente de OVNIs
+            cursor.execute("PRAGMA table_info(save_slots);")
+            existing_save_cols = {row["name"] for row in cursor.fetchall()}
+            if "total_ufos_destroyed" not in existing_save_cols:
+                cursor.execute(
+                    "ALTER TABLE save_slots ADD COLUMN total_ufos_destroyed INTEGER NOT NULL DEFAULT 0;"
+                )
+                # Backfill seguro a partir das partidas já salvas no histórico
+                cursor.execute(
+                    """
+                    UPDATE save_slots
+                    SET total_ufos_destroyed = COALESCE(
+                        (SELECT SUM(sc.ufos_destroyed) FROM scores sc WHERE sc.save_id = save_slots.id),
+                        0
+                    );
+                    """
+                )
 
             cursor.execute(create_index_sql)
             conn.commit()
@@ -151,8 +210,8 @@ class DatabaseManager:
         clean_name = (player_name or "").strip()[:18] or f"Piloto {slot_number}"
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         insert_sql = """
-        INSERT INTO save_slots (slot_number, player_name, coins, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?);
+        INSERT INTO save_slots (slot_number, player_name, coins, total_ufos_destroyed, created_at, updated_at)
+        VALUES (?, ?, ?, 0, ?, ?);
         """
         conn = None
         try:
@@ -177,18 +236,23 @@ class DatabaseManager:
             s.slot_number,
             s.player_name,
             s.coins,
+            s.total_ufos_destroyed,
             s.created_at,
             s.updated_at,
             COALESCE((SELECT MAX(sc.score) FROM scores sc WHERE sc.save_id = s.id), 0) AS high_score,
             COALESCE((SELECT MAX(sc.distance) FROM scores sc WHERE sc.save_id = s.id), 0.0) AS max_distance,
             COALESCE((SELECT COUNT(sc.id) FROM scores sc WHERE sc.save_id = s.id), 0) AS total_matches,
             COALESCE((SELECT SUM(sc.asteroids_destroyed) FROM scores sc WHERE sc.save_id = s.id), 0) AS total_asteroids,
-            COALESCE((SELECT SUM(sc.ufos_destroyed) FROM scores sc WHERE sc.save_id = s.id), 0) AS total_ufos,
+            COALESCE((SELECT SUM(sc.ufos_destroyed) FROM scores sc WHERE sc.save_id = s.id), 0) AS matches_ufos,
             COALESCE(
                 (SELECT COUNT(re.id) FROM reward_events re WHERE re.save_id = s.id AND re.event_key = 'boss_defeated'),
                 0
             ) AS total_bosses,
-            COALESCE((SELECT COUNT(u.id) FROM upgrades u WHERE u.save_id = s.id), 0) AS upgrades_count
+            COALESCE((SELECT COUNT(u.id) FROM upgrades u WHERE u.save_id = s.id), 0) AS upgrades_count,
+            COALESCE((SELECT COUNT(a.id) FROM achievements a WHERE a.save_id = s.id), 0) AS achievements_count,
+            COALESCE((SELECT COUNT(f.id) FROM collected_fragments f WHERE f.save_id = s.id), 0) AS fragments_count,
+            COALESCE((SELECT COUNT(cp.id) FROM campaign_progress cp WHERE cp.save_id = s.id AND cp.started = 1), 0) AS phases_started,
+            COALESCE((SELECT COUNT(cp.id) FROM campaign_progress cp WHERE cp.save_id = s.id AND cp.completed = 1), 0) AS phases_completed
         FROM save_slots s
         WHERE s.slot_number = ?;
         """
@@ -202,6 +266,12 @@ class DatabaseManager:
                 return None
 
             profile = dict(row)
+            # Garante consistência entre o contador persistente imediato e saves antigos
+            profile["total_ufos"] = max(
+                int(profile.get("total_ufos_destroyed", 0)),
+                int(profile.get("matches_ufos", 0))
+            )
+
             cursor.execute(
                 "SELECT upgrade_key FROM upgrades WHERE save_id = ? ORDER BY id ASC;",
                 (profile["id"],)
@@ -215,6 +285,33 @@ class DatabaseManager:
             consumables_map = {r["item_key"]: int(r["quantity"]) for r in cursor.fetchall()}
             profile["consumables"] = consumables_map
             profile["extra_life"] = consumables_map.get(EXTRA_LIFE_KEY, 0)
+
+            cursor.execute(
+                "SELECT achievement_key, unlocked_at FROM achievements WHERE save_id = ? ORDER BY id ASC;",
+                (profile["id"],)
+            )
+            profile["achievements"] = {
+                r["achievement_key"]: r["unlocked_at"] for r in cursor.fetchall()
+            }
+
+            cursor.execute(
+                "SELECT fragment_key, collected_at FROM collected_fragments WHERE save_id = ? ORDER BY id ASC;",
+                (profile["id"],)
+            )
+            profile["collected_fragments"] = {
+                r["fragment_key"]: r["collected_at"] for r in cursor.fetchall()
+            }
+
+            # Determina pelo estado persistente real se o save já iniciou progresso de campanha
+            has_progress = (
+                int(profile["phases_started"]) > 0
+                or int(profile["total_matches"]) > 0
+                or int(profile["upgrades_count"]) > 0
+                or int(profile["fragments_count"]) > 0
+                or int(profile["achievements_count"]) > 0
+                or int(profile["coins"]) > 0
+            )
+            profile["has_campaign_progress"] = has_progress
             return profile
         except sqlite3.Error as err:
             print(f"[ERRO SQLite] Falha ao buscar slot {slot_number}: {err}")
@@ -256,6 +353,9 @@ class DatabaseManager:
                 return False
 
             save_id = int(row["id"])
+            cursor.execute("DELETE FROM achievements WHERE save_id = ?;", (save_id,))
+            cursor.execute("DELETE FROM collected_fragments WHERE save_id = ?;", (save_id,))
+            cursor.execute("DELETE FROM campaign_progress WHERE save_id = ?;", (save_id,))
             cursor.execute("DELETE FROM reward_events WHERE save_id = ?;", (save_id,))
             cursor.execute("DELETE FROM consumables WHERE save_id = ?;", (save_id,))
             cursor.execute("DELETE FROM scores WHERE save_id = ?;", (save_id,))
@@ -273,6 +373,294 @@ class DatabaseManager:
                 conn.close()
 
     # =========================================================================
+    # CONQUISTAS, FRAGMENTOS NARRATIVOS, PROGRESSO DE CAMPANHA E CONTADOR DE OVNIs
+    # =========================================================================
+
+    def increment_ufo_kills(self, save_id: int, count: int = 1) -> int:
+        """
+        Incrementa imediatamente e de forma persistente o total de OVNIs piratas
+        destruídos no save ativo e retorna o novo total acumulado daquele save.
+        """
+        if count <= 0:
+            return self.get_total_ufos_destroyed(save_id)
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE;")
+            cursor.execute(
+                """
+                UPDATE save_slots
+                SET total_ufos_destroyed = total_ufos_destroyed + ?, updated_at = ?
+                WHERE id = ?;
+                """,
+                (int(count), now_str, int(save_id))
+            )
+            cursor.execute(
+                "SELECT total_ufos_destroyed FROM save_slots WHERE id = ?;",
+                (int(save_id),)
+            )
+            row = cursor.fetchone()
+            conn.commit()
+            return int(row["total_ufos_destroyed"]) if row else 0
+        except sqlite3.Error:
+            if conn:
+                conn.rollback()
+            return 0
+        finally:
+            if conn:
+                conn.close()
+
+    def get_total_ufos_destroyed(self, save_id: int) -> int:
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT total_ufos_destroyed FROM save_slots WHERE id = ?;",
+                (int(save_id),)
+            )
+            row = cursor.fetchone()
+            return int(row["total_ufos_destroyed"]) if row else 0
+        except sqlite3.Error:
+            return 0
+        finally:
+            if conn:
+                conn.close()
+
+    def unlock_achievement(self, save_id: int, achievement_key: str) -> bool:
+        """
+        Registra o desbloqueio de uma conquista para o save_id de maneira idempotente.
+        Retorna True somente se a conquista foi desbloqueada agora (primeira vez).
+        """
+        if not achievement_key:
+            return False
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE;")
+            cursor.execute(
+                "SELECT 1 FROM achievements WHERE save_id = ? AND achievement_key = ?;",
+                (int(save_id), achievement_key)
+            )
+            if cursor.fetchone():
+                conn.rollback()
+                return False
+
+            cursor.execute(
+                """
+                INSERT INTO achievements (save_id, achievement_key, unlocked_at)
+                VALUES (?, ?, ?);
+                """,
+                (int(save_id), achievement_key, now_str)
+            )
+            cursor.execute(
+                "UPDATE save_slots SET updated_at = ? WHERE id = ?;",
+                (now_str, int(save_id))
+            )
+            conn.commit()
+            return True
+        except sqlite3.Error:
+            if conn:
+                conn.rollback()
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    def get_unlocked_achievements(self, save_id: int) -> Dict[str, str]:
+        """Retorna um dicionário {achievement_key: unlocked_at} do save informado."""
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT achievement_key, unlocked_at FROM achievements WHERE save_id = ? ORDER BY id ASC;",
+                (int(save_id),)
+            )
+            return {r["achievement_key"]: r["unlocked_at"] for r in cursor.fetchall()}
+        except sqlite3.Error:
+            return {}
+        finally:
+            if conn:
+                conn.close()
+
+    def collect_fragment(self, save_id: int, fragment_key: str) -> bool:
+        """
+        Persiste imediatamente a coleta/desbloqueio de um fragmento narrativo no save_id.
+        Retorna True somente se o fragmento foi inédito neste save.
+        """
+        if not fragment_key:
+            return False
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE;")
+            cursor.execute(
+                "SELECT 1 FROM collected_fragments WHERE save_id = ? AND fragment_key = ?;",
+                (int(save_id), fragment_key)
+            )
+            if cursor.fetchone():
+                conn.rollback()
+                return False
+
+            cursor.execute(
+                """
+                INSERT INTO collected_fragments (save_id, fragment_key, collected_at)
+                VALUES (?, ?, ?);
+                """,
+                (int(save_id), fragment_key, now_str)
+            )
+            cursor.execute(
+                "UPDATE save_slots SET updated_at = ? WHERE id = ?;",
+                (now_str, int(save_id))
+            )
+            conn.commit()
+            return True
+        except sqlite3.Error:
+            if conn:
+                conn.rollback()
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    def get_collected_fragments(self, save_id: int) -> Dict[str, str]:
+        """Retorna um dicionário {fragment_key: collected_at} do save informado."""
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT fragment_key, collected_at FROM collected_fragments WHERE save_id = ? ORDER BY id ASC;",
+                (int(save_id),)
+            )
+            return {r["fragment_key"]: r["collected_at"] for r in cursor.fetchall()}
+        except sqlite3.Error:
+            return {}
+        finally:
+            if conn:
+                conn.close()
+
+    def mark_phase_started(self, save_id: int, phase_id: str) -> bool:
+        """Registra de forma persistente que uma fase da campanha foi iniciada pelo save."""
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE;")
+            cursor.execute(
+                "SELECT id FROM campaign_progress WHERE save_id = ? AND phase_id = ?;",
+                (int(save_id), phase_id)
+            )
+            if not cursor.fetchone():
+                cursor.execute(
+                    """
+                    INSERT INTO campaign_progress (save_id, phase_id, started, completed, started_at)
+                    VALUES (?, ?, 1, 0, ?);
+                    """,
+                    (int(save_id), phase_id, now_str)
+                )
+            else:
+                cursor.execute(
+                    """
+                    UPDATE campaign_progress
+                    SET started = 1, started_at = COALESCE(started_at, ?)
+                    WHERE save_id = ? AND phase_id = ?;
+                    """,
+                    (now_str, int(save_id), phase_id)
+                )
+            cursor.execute(
+                "UPDATE save_slots SET updated_at = ? WHERE id = ?;",
+                (now_str, int(save_id))
+            )
+            conn.commit()
+            return True
+        except sqlite3.Error:
+            if conn:
+                conn.rollback()
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    def mark_phase_completed(self, save_id: int, phase_id: str) -> bool:
+        """
+        Marca uma fase da campanha como oficialmente concluída para o save_id.
+        Retorna True na primeira conclusão ou False se já estava concluída.
+        """
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE;")
+            cursor.execute(
+                "SELECT completed FROM campaign_progress WHERE save_id = ? AND phase_id = ?;",
+                (int(save_id), phase_id)
+            )
+            row = cursor.fetchone()
+            already_completed = bool(row and int(row["completed"]) == 1)
+
+            if row is None:
+                cursor.execute(
+                    """
+                    INSERT INTO campaign_progress (save_id, phase_id, started, completed, started_at, completed_at)
+                    VALUES (?, ?, 1, 1, ?, ?);
+                    """,
+                    (int(save_id), phase_id, now_str, now_str)
+                )
+            elif not already_completed:
+                cursor.execute(
+                    """
+                    UPDATE campaign_progress
+                    SET started = 1, completed = 1, completed_at = ?
+                    WHERE save_id = ? AND phase_id = ?;
+                    """,
+                    (now_str, int(save_id), phase_id)
+                )
+
+            cursor.execute(
+                "UPDATE save_slots SET updated_at = ? WHERE id = ?;",
+                (now_str, int(save_id))
+            )
+            conn.commit()
+            return not already_completed
+        except sqlite3.Error:
+            if conn:
+                conn.rollback()
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    def is_phase_completed(self, save_id: int, phase_id: str) -> bool:
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT completed FROM campaign_progress WHERE save_id = ? AND phase_id = ?;",
+                (int(save_id), phase_id)
+            )
+            row = cursor.fetchone()
+            return bool(row and int(row["completed"]) == 1)
+        except sqlite3.Error:
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    # =========================================================================
     # OPERAÇÕES DE MOEDAS, LOJA, CONSUMÍVEIS E RECOMPENSA DO CHEFE
     # =========================================================================
 
@@ -283,10 +671,6 @@ class DatabaseManager:
         coin_amount: int = BOSS_REWARD_COINS,
         event_key: str = BOSS_REWARD_EVENT_KEY
     ) -> bool:
-        """
-        Registra o evento de derrota do Asteroid Boss e credita +100 moedas
-        ao save ativo na mesma transação SQLite.
-        """
         if not run_id:
             return False
 
@@ -360,7 +744,6 @@ class DatabaseManager:
                 conn.close()
 
     def purchase_upgrade(self, save_id: int, upgrade_key: str, price: int) -> Tuple[bool, str]:
-        """Realiza a compra atômica de uma melhoria permanente na loja."""
         if price < 0:
             return False, "Preço inválido."
 
@@ -416,12 +799,6 @@ class DatabaseManager:
         price: int,
         max_quantity: int = EXTRA_LIFE_MAX_UNITS
     ) -> Tuple[bool, str]:
-        """
-        Realiza a compra atômica de um item consumível (ex: Vida Extra):
-        - Verifica o saldo do perfil
-        - Verifica se a quantidade atual já atingiu o limite máximo (1 unidade)
-        - Desconta o valor e atualiza o inventário na mesma transação SQLite
-        """
         if price < 0 or max_quantity < 1:
             return False, "Parâmetros de compra inválidos."
 
@@ -489,10 +866,6 @@ class DatabaseManager:
                 conn.close()
 
     def consume_item(self, save_id: int, item_key: str = EXTRA_LIFE_KEY) -> bool:
-        """
-        Consome atomicamente 1 unidade de um item do inventário do save ativo.
-        Retorna True se havia 1 unidade e ela foi removida, ou False caso contrário.
-        """
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         conn = None
         try:
@@ -532,7 +905,6 @@ class DatabaseManager:
                 conn.close()
 
     def get_consumable_quantity(self, save_id: int, item_key: str = EXTRA_LIFE_KEY) -> int:
-        """Retorna a quantidade disponível de um consumível específico no perfil."""
         conn = None
         try:
             conn = self._get_connection()

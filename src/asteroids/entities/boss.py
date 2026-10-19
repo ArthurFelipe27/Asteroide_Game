@@ -1,4 +1,4 @@
-"""
+﻿"""
 Módulo da entidade AsteroidBoss (Chefe Especial aos 500m).
 Renderiza o sprite em pixel art (Asteroide_Boss.jpg) preservando a entrada
 cinematográfica, as 2 fases de combate, os ataques de detritos e o dano centralizado.
@@ -28,7 +28,7 @@ from asteroids.core.settings import (
     COLOR_YELLOW,
     COLOR_WHITE
 )
-from asteroids.core.assets_manager import AssetManager
+from asteroids.core.asset_manager import AssetManager
 from asteroids.entities.boss_debris import BossDebris
 
 

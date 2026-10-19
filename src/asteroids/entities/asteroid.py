@@ -1,4 +1,4 @@
-"""
+﻿"""
 Módulo da entidade Asteroid e lógica de geração/fragmentação.
 Renderiza os sprites em pixel art correspondentes às categorias Grande, Médio e Pequeno,
 mantendo hitboxes circulares exatas, dissolução suave e flag 'is_destroyed'.
@@ -14,7 +14,7 @@ from asteroids.core.settings import (
     ASTEROID_CATEGORIES,
     SAFE_SPAWN_RADIUS
 )
-from asteroids.core.assets_manager import AssetManager
+from asteroids.core.asset_manager import AssetManager
 
 
 class Asteroid(pygame.sprite.Sprite):

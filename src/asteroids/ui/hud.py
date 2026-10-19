@@ -1,13 +1,14 @@
 """
 Módulo de Interface Gráfica (UI):
-Menu Principal, Seleção de Fases da Campanha (Prólogo), Introdução Narrativa
-de 7 Slides, Tela de Controles/Tutorial, Gerenciador de Saves, Loja (7 itens),
-Barra de Vida do Boss (1500 HP), HUD com Barra Térmica da Arma e Ranking.
+Menu Principal Dinâmico, Seleção de Fases, Introdução Narrativa,
+Seção 'Fragmentos & Conquistas' (com Leitor de Fragmentos), Seção 'Configuração',
+Seção 'Créditos', Gerenciador de Saves, Loja, HUD e Fila de Notificações.
 """
 
+from collections import deque
 import math
 import random
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Deque
 import pygame
 from asteroids.core.settings import (
     SCREEN_WIDTH,
@@ -25,7 +26,8 @@ from asteroids.core.settings import (
     COLOR_ORANGE,
     COLOR_PURPLE
 )
-from asteroids.core.assets_manager import AssetManager
+from asteroids.core.asset_manager import AssetManager
+from asteroids.core.audio_settings import AudioSettings
 from asteroids.entities.shield import ShieldSystem
 from asteroids.entities.weapon import WeaponSystem
 from asteroids.entities.extra_life import ExtraLifeSystem
@@ -33,12 +35,11 @@ from asteroids.entities.sonic_power import SonicPowerSystem
 from asteroids.entities.boss import AsteroidBoss
 from asteroids.systems.campaign_manager import CampaignPhase
 from asteroids.ui.story_intro import StoryIntroController, wrap_text_lines
-from asteroids.core.audio_settings import AudioSettings
 from asteroids.ui.music_notification import MusicCreditModal
 
 
 class Notification:
-    """Banner temporário não-bloqueante exibido durante a partida ou loja."""
+    """Banner temporário não-bloqueante exibido durante a partida, menus ou loja."""
 
     def __init__(self, text: str, color: tuple, duration: float = 2.8) -> None:
         self.text = text
@@ -52,14 +53,16 @@ class Notification:
 
 
 class UIManager:
-    """Gerencia fontes e renderização de todas as telas e painéis do jogo."""
+    """Gerencia fontes, fila de notificações e renderização de todas as telas."""
+
+    MAX_SIMULTANEOUS_NOTIFICATIONS = 3
 
     def __init__(self) -> None:
         pygame.font.init()
-        self.font_title = pygame.font.SysFont("consolas", 40, bold=True)
-        self.font_subtitle = pygame.font.SysFont("consolas", 22, bold=True)
+        self.font_title = pygame.font.SysFont("consolas", 38, bold=True)
+        self.font_subtitle = pygame.font.SysFont("consolas", 21, bold=True)
         self.font_hud = pygame.font.SysFont("consolas", 18, bold=True)
-        self.font_story = pygame.font.SysFont("consolas", 19, bold=True)
+        self.font_story = pygame.font.SysFont("consolas", 18, bold=True)
         self.font_body = pygame.font.SysFont("consolas", 16)
         self.font_small = pygame.font.SysFont("consolas", 14)
 
@@ -73,14 +76,33 @@ class UIManager:
             for _ in range(110)
         ]
         self.notifications: List[Notification] = []
+        self.notification_queue: Deque[Notification] = deque()
 
     def notify(self, text: str, color: tuple = COLOR_GREEN, duration: float = 2.8) -> None:
-        self.notifications.append(Notification(text, color, duration))
-        if len(self.notifications) > 4:
-            self.notifications.pop(0)
+        """
+        Enfileira ou exibe uma notificação visual sem sobreposição e sem duplicar
+        a mesma mensagem caso já esteja visível ou na fila imediata.
+        """
+        for active_n in self.notifications:
+            if active_n.text == text:
+                return
+        for queued_n in self.notification_queue:
+            if queued_n.text == text:
+                return
+
+        new_notif = Notification(text, color, duration)
+        if len(self.notifications) < self.MAX_SIMULTANEOUS_NOTIFICATIONS:
+            self.notifications.append(new_notif)
+        else:
+            self.notification_queue.append(new_notif)
 
     def update_notifications(self, dt: float) -> None:
         self.notifications = [n for n in self.notifications if n.update(dt)]
+        while (
+            len(self.notifications) < self.MAX_SIMULTANEOUS_NOTIFICATIONS
+            and self.notification_queue
+        ):
+            self.notifications.append(self.notification_queue.popleft())
 
     def draw_background(self, surface: pygame.Surface) -> None:
         surface.fill(COLOR_BG)
@@ -89,11 +111,322 @@ class UIManager:
             star_color = (brightness, brightness, min(255, brightness + 15))
             pygame.draw.rect(surface, star_color, (x, y, star_size, star_size))
 
-    def draw_notifications(self, surface: pygame.Surface, start_y: int = 118) -> None:
+    def draw_notifications(self, surface: pygame.Surface, start_y: int = 116) -> None:
         for idx, notif in enumerate(self.notifications):
             banner_surf = self.font_hud.render(f"★ {notif.text} ★", True, notif.color)
-            banner_rect = banner_surf.get_rect(center=(SCREEN_WIDTH // 2, start_y + idx * 24))
+            banner_rect = banner_surf.get_rect(center=(SCREEN_WIDTH // 2, start_y + idx * 25))
+            bg_rect = banner_rect.inflate(20, 6)
+            pygame.draw.rect(surface, (10, 14, 26), bg_rect, border_radius=4)
+            pygame.draw.rect(surface, notif.color, bg_rect, width=1, border_radius=4)
             surface.blit(banner_surf, banner_rect)
+
+    # =========================================================================
+    # SEÇÃO: FRAGMENTOS & CONQUISTAS
+    # =========================================================================
+
+    def draw_fragments_and_achievements_screen(
+        self,
+        surface: pygame.Surface,
+        active_profile: Optional[Dict[str, Any]],
+        active_tab: int,
+        cursor_index: int,
+        achievements_list: List[Dict[str, Any]],
+        fragments_list: List[Dict[str, Any]],
+        reading_fragment: Optional[Dict[str, Any]] = None
+    ) -> None:
+        """
+        Renderiza a seção 'Fragmentos & Conquistas' exclusiva do save selecionado.
+        - Aba 0: Conquistas (Achievements) com progresso e estado
+        - Aba 1: Fragmentos Narrativos com modal de leitura completa
+        """
+        title_surf = self.font_title.render("FRAGMENTOS & CONQUISTAS", True, COLOR_CYAN)
+        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 42)))
+
+        if active_profile is None:
+            warn_box = pygame.Rect(SCREEN_WIDTH // 2 - 320, 240, 640, 180)
+            pygame.draw.rect(surface, (22, 18, 34), warn_box, border_radius=10)
+            pygame.draw.rect(surface, COLOR_YELLOW, warn_box, width=2, border_radius=10)
+            w1 = self.font_subtitle.render("NENHUM SAVE SELECIONADO", True, COLOR_YELLOW)
+            w2 = self.font_body.render(
+                "Selecione ou crie um perfil em 'Selecionar Save' para consultar",
+                True,
+                COLOR_WHITE
+            )
+            w3 = self.font_body.render(
+                "suas conquistas e fragmentos narrativos desbloqueados.",
+                True,
+                COLOR_WHITE
+            )
+            surface.blit(w1, w1.get_rect(center=(SCREEN_WIDTH // 2, warn_box.y + 45)))
+            surface.blit(w2, w2.get_rect(center=(SCREEN_WIDTH // 2, warn_box.y + 95)))
+            surface.blit(w3, w3.get_rect(center=(SCREEN_WIDTH // 2, warn_box.y + 125)))
+            return
+
+        unlocked_ach_count = sum(1 for a in achievements_list if a["is_unlocked"])
+        collected_frag_count = sum(1 for f in fragments_list if f["is_collected"])
+
+        prof_str = (
+            f"SAVE ATIVO: Slot {active_profile['slot_number']} ({active_profile['player_name']})  |  "
+            f"CONQUISTAS: {unlocked_ach_count}/{len(achievements_list)}  |  "
+            f"FRAGMENTOS: {collected_frag_count}/{len(fragments_list)}"
+        )
+        p_surf = self.font_small.render(prof_str, True, COLOR_GOLD)
+        surface.blit(p_surf, p_surf.get_rect(center=(SCREEN_WIDTH // 2, 76)))
+
+        # Abas superiores
+        tab0_rect = pygame.Rect(SCREEN_WIDTH // 2 - 290, 96, 275, 36)
+        tab1_rect = pygame.Rect(SCREEN_WIDTH // 2 + 15, 96, 275, 36)
+
+        pygame.draw.rect(
+            surface,
+            (24, 42, 64) if active_tab == 0 else (14, 18, 30),
+            tab0_rect,
+            border_radius=6
+        )
+        pygame.draw.rect(
+            surface,
+            COLOR_GOLD if active_tab == 0 else COLOR_DARK_GRAY,
+            tab0_rect,
+            width=2,
+            border_radius=6
+        )
+        t0_lbl = self.font_hud.render("1. CONQUISTAS", True, COLOR_GOLD if active_tab == 0 else COLOR_GRAY)
+        surface.blit(t0_lbl, t0_lbl.get_rect(center=tab0_rect.center))
+
+        pygame.draw.rect(
+            surface,
+            (24, 42, 64) if active_tab == 1 else (14, 18, 30),
+            tab1_rect,
+            border_radius=6
+        )
+        pygame.draw.rect(
+            surface,
+            COLOR_CYAN if active_tab == 1 else COLOR_DARK_GRAY,
+            tab1_rect,
+            width=2,
+            border_radius=6
+        )
+        t1_lbl = self.font_hud.render("2. FRAGMENTOS DE HISTÓRIA", True, COLOR_CYAN if active_tab == 1 else COLOR_GRAY)
+        surface.blit(t1_lbl, t1_lbl.get_rect(center=tab1_rect.center))
+
+        # Conteúdo da Aba 0: Conquistas
+        if active_tab == 0:
+            for idx, ach in enumerate(achievements_list):
+                is_sel = idx == cursor_index
+                is_unlocked = ach["is_unlocked"]
+                card = pygame.Rect(70, 144 + idx * 104, SCREEN_WIDTH - 140, 94)
+                bg = (22, 32, 50) if is_sel else ((16, 24, 36) if is_unlocked else (12, 14, 22))
+                border = COLOR_GOLD if is_sel else (COLOR_GREEN if is_unlocked else COLOR_DARK_GRAY)
+
+                pygame.draw.rect(surface, bg, card, border_radius=8)
+                pygame.draw.rect(surface, border, card, width=2, border_radius=8)
+
+                # Ícone pixel art de Troféu (desbloqueada) ou Cadeado (bloqueada)
+                icon_rect = pygame.Rect(card.x + 16, card.y + 18, 54, 58)
+                pygame.draw.rect(
+                    surface,
+                    (32, 48, 36) if is_unlocked else (22, 24, 34),
+                    icon_rect,
+                    border_radius=6
+                )
+                pygame.draw.rect(
+                    surface,
+                    COLOR_GOLD if is_unlocked else COLOR_DARK_GRAY,
+                    icon_rect,
+                    width=2,
+                    border_radius=6
+                )
+                badge_sym = "★" if is_unlocked else "🔒"
+                sym_surf = self.font_subtitle.render(
+                    "OK" if is_unlocked else "??",
+                    True,
+                    COLOR_GOLD if is_unlocked else COLOR_GRAY
+                )
+                surface.blit(sym_surf, sym_surf.get_rect(center=icon_rect.center))
+
+                name_col = COLOR_GOLD if is_unlocked else COLOR_GRAY
+                surface.blit(
+                    self.font_subtitle.render(ach["name"], True, name_col),
+                    (card.x + 84, card.y + 12)
+                )
+                surface.blit(
+                    self.font_body.render(ach["description"], True, COLOR_WHITE if is_unlocked else COLOR_GRAY),
+                    (card.x + 84, card.y + 40)
+                )
+
+                prog_str = f"Progresso: {ach['progress_text']}"
+                surface.blit(
+                    self.font_small.render(prog_str, True, COLOR_CYAN),
+                    (card.x + 84, card.y + 66)
+                )
+
+                if is_unlocked:
+                    status_str = "[ DESBLOQUEADA ]"
+                    date_str = f"Em: {str(ach['unlocked_at'])[:16]}" if ach.get("unlocked_at") else ""
+                    st_col = COLOR_GREEN
+                else:
+                    status_str = "[ BLOQUEADA ]"
+                    date_str = ""
+                    st_col = COLOR_RED
+
+                st_surf = self.font_hud.render(status_str, True, st_col)
+                surface.blit(st_surf, (card.right - 205, card.y + 16))
+                if date_str:
+                    surface.blit(
+                        self.font_small.render(date_str, True, COLOR_GRAY),
+                        (card.right - 205, card.y + 64)
+                    )
+
+            footer = "[TAB / SETAS ESQ-DIR] Alternar Aba  |  [SETAS CIMA/BAIXO] Navegar  |  [ESC] Voltar ao Lobby"
+            surface.blit(
+                self.font_small.render(footer, True, COLOR_GREEN),
+                self.font_small.render(footer, True, COLOR_GREEN).get_rect(center=(SCREEN_WIDTH // 2, 708))
+            )
+
+        # Conteúdo da Aba 1: Fragmentos Narrativos
+        else:
+            for idx, frag in enumerate(fragments_list):
+                is_sel = idx == cursor_index
+                is_col = frag["is_collected"]
+                card = pygame.Rect(70, 144 + idx * 104, SCREEN_WIDTH - 140, 94)
+                bg = (24, 30, 52) if is_sel else ((16, 22, 38) if is_col else (12, 14, 22))
+                border = COLOR_CYAN if is_sel else (COLOR_GOLD if is_col else COLOR_DARK_GRAY)
+
+                pygame.draw.rect(surface, bg, card, border_radius=8)
+                pygame.draw.rect(surface, border, card, width=2, border_radius=8)
+
+                title_col = COLOR_WHITE if is_col else COLOR_GRAY
+                surface.blit(
+                    self.font_subtitle.render(f"{frag['order']:02d}. {frag['title']}", True, title_col),
+                    (card.x + 20, card.y + 12)
+                )
+
+                origin_str = f"Origem: {frag['phase_label']} — {frag['sector']} ({frag['category']})"
+                surface.blit(
+                    self.font_small.render(origin_str, True, COLOR_CYAN if is_col else COLOR_GRAY),
+                    (card.x + 20, card.y + 42)
+                )
+
+                hint_str = (
+                    "Pressione [ENTER] para abrir e ler o registro completo."
+                    if is_col
+                    else f"Pista: {frag['unlock_condition']}"
+                )
+                surface.blit(
+                    self.font_small.render(hint_str, True, COLOR_YELLOW if is_col else COLOR_GRAY),
+                    (card.x + 20, card.y + 66)
+                )
+
+                st_label = "[ COLETADO - LER ]" if is_col else "[ DESCONHECIDO ]"
+                st_col = COLOR_GREEN if is_col else COLOR_RED
+                surface.blit(
+                    self.font_hud.render(st_label, True, st_col),
+                    (card.right - 220, card.y + 16)
+                )
+
+            footer = (
+                "[TAB / SETAS ESQ-DIR] Alternar Aba  |  [SETAS CIMA/BAIXO] Escolher  |  "
+                "[ENTER] Ler Fragmento  |  [ESC] Voltar"
+            )
+            surface.blit(
+                self.font_small.render(footer, True, COLOR_GREEN),
+                self.font_small.render(footer, True, COLOR_GREEN).get_rect(center=(SCREEN_WIDTH // 2, 708))
+            )
+
+            # Janela Modal de Leitura do Fragmento Coletado
+            if reading_fragment is not None:
+                overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+                overlay.fill((6, 8, 16, 230))
+                surface.blit(overlay, (0, 0))
+
+                modal = pygame.Rect(80, 110, SCREEN_WIDTH - 160, 520)
+                pygame.draw.rect(surface, (16, 22, 38), modal, border_radius=12)
+                pygame.draw.rect(surface, COLOR_GOLD, modal, width=3, border_radius=12)
+
+                m_title = self.font_subtitle.render(reading_fragment["real_title"], True, COLOR_GOLD)
+                surface.blit(m_title, (modal.x + 28, modal.y + 24))
+
+                m_meta = (
+                    f"{reading_fragment['phase_label']}  |  {reading_fragment['sector']}  |  "
+                    f"{reading_fragment['category']}  |  Coletado em: {str(reading_fragment['collected_at'])[:16]}"
+                )
+                surface.blit(
+                    self.font_small.render(m_meta, True, COLOR_CYAN),
+                    (modal.x + 28, modal.y + 58)
+                )
+
+                pygame.draw.line(
+                    surface, COLOR_DARK_GRAY, (modal.x + 28, modal.y + 84), (modal.right - 28, modal.y + 84), 2
+                )
+
+                lines = wrap_text_lines(
+                    reading_fragment["narrative_text"], self.font_story, modal.width - 64
+                )
+                for l_idx, line in enumerate(lines):
+                    surface.blit(
+                        self.font_story.render(line, True, COLOR_WHITE),
+                        (modal.x + 32, modal.y + 112 + l_idx * 30)
+                    )
+
+                close_btn = pygame.Rect(SCREEN_WIDTH // 2 - 220, modal.bottom - 64, 440, 44)
+                pygame.draw.rect(surface, (20, 48, 36), close_btn, border_radius=8)
+                pygame.draw.rect(surface, COLOR_GREEN, close_btn, width=2, border_radius=8)
+                c_txt = self.font_hud.render(
+                    "[ENTER], [ESC] ou [BACKSPACE] — FECHAR LEITURA", True, COLOR_GREEN
+                )
+                surface.blit(c_txt, c_txt.get_rect(center=close_btn.center))
+
+        self.draw_notifications(surface, start_y=655)
+
+    # =========================================================================
+    # SEÇÃO: CRÉDITOS
+    # =========================================================================
+
+    def draw_credits_screen(self, surface: pygame.Surface) -> None:
+        """Renderiza a seção oficial 'Créditos' em estilo arcade retrô."""
+        title_surf = self.font_title.render("CRÉDITOS", True, COLOR_GOLD)
+        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 85)))
+
+        panel = pygame.Rect(SCREEN_WIDTH // 2 - 310, 145, 620, 420)
+        pygame.draw.rect(surface, (16, 22, 38), panel, border_radius=12)
+        pygame.draw.rect(surface, COLOR_CYAN, panel, width=3, border_radius=12)
+
+        # Criador
+        c_header = self.font_subtitle.render("CRIADOR", True, COLOR_CYAN)
+        surface.blit(c_header, c_header.get_rect(center=(SCREEN_WIDTH // 2, panel.y + 65)))
+
+        c_name = self.font_title.render("Arthur Felipe", True, COLOR_GOLD)
+        surface.blit(c_name, c_name.get_rect(center=(SCREEN_WIDTH // 2, panel.y + 115)))
+
+        pygame.draw.line(
+            surface,
+            COLOR_DARK_GRAY,
+            (panel.x + 70, panel.y + 175),
+            (panel.right - 70, panel.y + 175),
+            2
+        )
+
+        # Testadores
+        t_header = self.font_subtitle.render("TESTADORES", True, COLOR_CYAN)
+        surface.blit(t_header, t_header.get_rect(center=(SCREEN_WIDTH // 2, panel.y + 225)))
+
+        testers = ["Saymon", "Kevy Alves"]
+        for idx, tester_name in enumerate(testers):
+            t_surf = self.font_subtitle.render(f"• {tester_name}", True, COLOR_WHITE)
+            surface.blit(
+                t_surf,
+                t_surf.get_rect(center=(SCREEN_WIDTH // 2, panel.y + 278 + idx * 46))
+            )
+
+        btn_rect = pygame.Rect(SCREEN_WIDTH // 2 - 250, 615, 500, 48)
+        pygame.draw.rect(surface, (20, 48, 36), btn_rect, border_radius=8)
+        pygame.draw.rect(surface, COLOR_GREEN, btn_rect, width=2, border_radius=8)
+        back_surf = self.font_hud.render(
+            "[ENTER], [ESC] ou [BACKSPACE] — VOLTAR AO MENU PRINCIPAL",
+            True,
+            COLOR_GREEN
+        )
+        surface.blit(back_surf, back_surf.get_rect(center=btn_rect.center))
 
     # =========================================================================
     # SELEÇÃO DE FASES DA CAMPANHA E INTRODUÇÃO NARRATIVA (7 SLIDES)
@@ -106,7 +439,6 @@ class UIManager:
         selected_index: int,
         active_profile: Optional[Dict[str, Any]]
     ) -> None:
-        """Renderiza a tela de seleção de fases com a capa Fase-1.jpg e o título PRÓLOGO."""
         title_surf = self.font_title.render("SELEÇÃO DE MISSÃO — CAMPANHA", True, COLOR_CYAN)
         surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 48)))
 
@@ -125,12 +457,10 @@ class UIManager:
 
         phase = phases[max(0, min(selected_index, len(phases) - 1))]
 
-        # Moldura Arcade Principal da Fase
         card_rect = pygame.Rect(SCREEN_WIDTH // 2 - 330, 110, 660, 495)
         pygame.draw.rect(surface, (16, 22, 38), card_rect, border_radius=12)
         pygame.draw.rect(surface, COLOR_CYAN, card_rect, width=3, border_radius=12)
 
-        # Área reservada para a imagem de capa Fase-1.jpg
         cover_box = pygame.Rect(card_rect.x + 30, card_rect.y + 22, card_rect.width - 60, 340)
         pygame.draw.rect(surface, (8, 10, 18), cover_box, border_radius=8)
 
@@ -158,7 +488,6 @@ class UIManager:
                         e_surf.get_rect(center=(cover_box.centerx, cover_box.centery + 15 + i * 20))
                     )
 
-        # Título da Fase abaixo da imagem de capa (conforme especificado)
         phase_title_surf = self.font_title.render(phase.title, True, COLOR_GOLD)
         surface.blit(
             phase_title_surf,
@@ -171,17 +500,18 @@ class UIManager:
             sub_surf.get_rect(center=(SCREEN_WIDTH // 2, cover_box.bottom + 76))
         )
 
-        status_badge = self.font_hud.render(
-            f"[ MISSÃO DISPONÍVEL — {len(phase.slides)} SLIDES DE INTRODUÇÃO ]",
-            True,
-            COLOR_GREEN
+        completed_flag = bool(active_profile and active_profile.get("phases_completed", 0) > 0)
+        status_txt = (
+            f"[ MISSÃO CONCLUÍDA — {len(phase.slides)} SLIDES DE INTRODUÇÃO ]"
+            if completed_flag
+            else f"[ MISSÃO DISPONÍVEL — {len(phase.slides)} SLIDES DE INTRODUÇÃO ]"
         )
+        status_badge = self.font_hud.render(status_txt, True, COLOR_GREEN)
         surface.blit(
             status_badge,
             status_badge.get_rect(center=(SCREEN_WIDTH // 2, cover_box.bottom + 108))
         )
 
-        # Botão de Iniciar Fase
         btn_rect = pygame.Rect(SCREEN_WIDTH // 2 - 270, 624, 540, 46)
         pygame.draw.rect(surface, (20, 52, 38), btn_rect, border_radius=8)
         pygame.draw.rect(surface, COLOR_GREEN, btn_rect, width=2, border_radius=8)
@@ -201,17 +531,11 @@ class UIManager:
         surface: pygame.Surface,
         story_controller: StoryIntroController
     ) -> None:
-        """
-        Renderiza a sequência cinematográfica de 7 slides do Prólogo,
-        combinando a ilustração (Slide-X_Fase-1.jpg), o contador 01/07,
-        a caixa de legenda com word-wrap e a barra de comandos.
-        """
         phase = story_controller.phase
         slide = story_controller.current_slide
         if phase is None or slide is None:
             return
 
-        # Cabeçalho discreto com Título da Fase e Progresso (01/07 .. 07/07)
         header_rect = pygame.Rect(60, 18, SCREEN_WIDTH - 120, 38)
         pygame.draw.rect(surface, (16, 20, 34), header_rect, border_radius=6)
         pygame.draw.rect(surface, COLOR_DARK_GRAY, header_rect, width=1, border_radius=6)
@@ -223,7 +547,6 @@ class UIManager:
         h_right = self.font_hud.render(prog_str, True, COLOR_GOLD)
         surface.blit(h_right, h_right.get_rect(midright=(header_rect.right - 18, header_rect.centery)))
 
-        # Área principal da Ilustração do Slide (preservando proporção sem distorção)
         img_frame = pygame.Rect(60, 66, SCREEN_WIDTH - 120, 430)
         pygame.draw.rect(surface, (6, 8, 14), img_frame, border_radius=8)
         pygame.draw.rect(surface, COLOR_CYAN, img_frame, width=2, border_radius=8)
@@ -256,13 +579,11 @@ class UIManager:
                         e_surf.get_rect(center=(img_frame.centerx, img_frame.centery + 15 + i * 24))
                     )
 
-        # Transição rápida e limpa ao trocar de slide
         if story_controller.transition_alpha > 0:
             fade_surf = pygame.Surface((img_frame.width - 4, img_frame.height - 4), pygame.SRCALPHA)
             fade_surf.fill((10, 12, 22, story_controller.transition_alpha))
             surface.blit(fade_surf, (img_frame.x + 2, img_frame.y + 2))
 
-        # Painel Inferior de Legenda Narrativa (Alto contraste e margens confortáveis)
         caption_box = pygame.Rect(60, 508, SCREEN_WIDTH - 120, 168)
         pygame.draw.rect(surface, (14, 18, 30), caption_box, border_radius=10)
         pygame.draw.rect(surface, COLOR_GOLD, caption_box, width=2, border_radius=10)
@@ -279,7 +600,6 @@ class UIManager:
             line_surf = self.font_story.render(line, True, COLOR_WHITE)
             surface.blit(line_surf, (caption_box.x + margin_x, start_y + idx * line_spacing))
 
-        # Barra Inferior de Comandos da Apresentação
         is_last = (story_controller.current_index + 1) >= story_controller.total_slides
         if is_last:
             cmd_hint = (
@@ -369,7 +689,7 @@ class UIManager:
         surface.blit(r_surf, r_surf.get_rect(center=(SCREEN_WIDTH // 2, panel.y + 92)))
 
         c_surf = self.font_small.render(
-            "Recompensas salvas no perfil ativo! Continuando jornada espacial...",
+            "Fase Prólogo Concluída! Continuando patrulha espacial...",
             True, COLOR_WHITE
         )
         surface.blit(c_surf, c_surf.get_rect(center=(SCREEN_WIDTH // 2, panel.y + 136)))
@@ -542,7 +862,7 @@ class UIManager:
         self.draw_notifications(surface)
 
     # =========================================================================
-    # MENU PRINCIPAL E TELA DE CONTROLES (COMO JOGAR)
+    # MENU PRINCIPAL REFORMULADO, CONFIGURAÇÃO E CONTROLES
     # =========================================================================
 
     def draw_main_menu(
@@ -553,9 +873,9 @@ class UIManager:
         options: List[str]
     ) -> None:
         title_surf = self.font_title.render("ASTEROIDS 2D", True, COLOR_CYAN)
-        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 65)))
+        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 55)))
 
-        box_rect = pygame.Rect(SCREEN_WIDTH // 2 - 320, 105, 640, 72)
+        box_rect = pygame.Rect(SCREEN_WIDTH // 2 - 350, 92, 700, 72)
         pygame.draw.rect(surface, (18, 24, 42), box_rect, border_radius=8)
         pygame.draw.rect(surface, COLOR_CYAN, box_rect, width=2, border_radius=8)
 
@@ -565,35 +885,37 @@ class UIManager:
                 f"MOEDAS: {active_profile['coins']}  |  RECORDE: {active_profile['high_score']} pts"
             )
             u_text = (
-                f"Melhorias: {active_profile['upgrades_count']}/6  |  "
-                f"Vida Extra: {active_profile.get('extra_life', 0)}/1  |  "
-                f"Chefes: {active_profile.get('total_bosses', 0)}"
+                f"Conquistas: {active_profile.get('achievements_count', 0)}/5  |  "
+                f"Fragmentos: {active_profile.get('fragments_count', 0)}/5  |  "
+                f"OVNIs Abatidos: {active_profile.get('total_ufos', 0)}"
             )
             surface.blit(
                 self.font_hud.render(p_text, True, COLOR_GOLD),
-                self.font_hud.render(p_text, True, COLOR_GOLD).get_rect(center=(SCREEN_WIDTH // 2, 128))
+                self.font_hud.render(p_text, True, COLOR_GOLD).get_rect(center=(SCREEN_WIDTH // 2, 114))
             )
             surface.blit(
                 self.font_small.render(u_text, True, COLOR_GRAY),
-                self.font_small.render(u_text, True, COLOR_GRAY).get_rect(center=(SCREEN_WIDTH // 2, 155))
+                self.font_small.render(u_text, True, COLOR_GRAY).get_rect(center=(SCREEN_WIDTH // 2, 142))
             )
         else:
-            empty_msg = "NENHUM SAVE SELECIONADO — Crie um perfil para iniciar sua jornada"
+            empty_msg = "NENHUM SAVE SELECIONADO — Acesse 'Selecionar Save' para criar um perfil"
             surface.blit(
                 self.font_body.render(empty_msg, True, COLOR_YELLOW),
-                self.font_body.render(empty_msg, True, COLOR_YELLOW).get_rect(center=(SCREEN_WIDTH // 2, 141))
+                self.font_body.render(empty_msg, True, COLOR_YELLOW).get_rect(center=(SCREEN_WIDTH // 2, 128))
             )
 
+        step_y = 42 if len(options) <= 9 else 38
+        start_y = 192
         for idx, text in enumerate(options):
             is_sel = idx == selected_index
             color = COLOR_GREEN if is_sel else COLOR_WHITE
             prefix = ">> " if is_sel else "   "
             opt_surf = self.font_subtitle.render(f"{prefix}{text}", True, color)
             surface.blit(
-                opt_surf, opt_surf.get_rect(center=(SCREEN_WIDTH // 2, 212 + idx * 45))
+                opt_surf, opt_surf.get_rect(center=(SCREEN_WIDTH // 2, start_y + idx * step_y))
             )
 
-        footer = "Use [SETAS CIMA/BAIXO] para navegar, [ENTER] confirmar ou [C] para Como Jogar"
+        footer = "Use [SETAS CIMA/BAIXO] para navegar e [ENTER] para confirmar"
         surface.blit(
             self.font_small.render(footer, True, COLOR_GRAY),
             self.font_small.render(footer, True, COLOR_GRAY).get_rect(center=(SCREEN_WIDTH // 2, 712))
@@ -646,8 +968,8 @@ class UIManager:
             "  Se atingir 100%, a arma trava por 2,5s! Compre Resfriamento Nv.1 e Nv.2 na Loja.",
             "• DEFESA EM CAMADAS: O Escudo absorve impactos e recarrega. A Vida Extra (Loja)",
             "  salva você de um golpe fatal quando estiver sem escudo e dá 2s de invulnerabilidade.",
-            "• POWER-UPS E MOEDAS: Colete itens no mapa para Tiro Duplo [II], Triplo [III],",
-            "  Redução de Escudo [S] e Moedas douradas para comprar upgrades permanentes.",
+            "• FRAGMENTOS E CONQUISTAS: Recupere cristais de dados hexagonais no espaço e",
+            "  cumpra desafios especiais no Setor Órion para completar sua coleção no save.",
             "• ASTEROID BOSS (500m): Possui 1.500 HP e entra em Fúria aos 750 HP. Use o Poder Sônico [Q]!"
         ]
         for i, line in enumerate(tips):
@@ -660,7 +982,7 @@ class UIManager:
         btn_rect = pygame.Rect(SCREEN_WIDTH // 2 - 260, 662, 520, 46)
         pygame.draw.rect(surface, (20, 48, 36), btn_rect, border_radius=8)
         pygame.draw.rect(surface, COLOR_GREEN, btn_rect, width=2, border_radius=8)
-        back_txt = "[ENTER], [ESC] ou [BACKSPACE] — FECHAR E VOLTAR AO LOBBY"
+        back_txt = "[ENTER], [ESC] ou [BACKSPACE] — FECHAR E VOLTAR"
         back_surf = self.font_hud.render(back_txt, True, COLOR_GREEN)
         surface.blit(back_surf, back_surf.get_rect(center=btn_rect.center))
 
@@ -671,10 +993,10 @@ class UIManager:
         selected_row: int
     ) -> None:
         """
-        Renderiza a tela 'CONFIGURAÇÕES DE ÁUDIO' com três controles independentes
-        de 11 posições discretas (0 a 10): Música, Tiros e Impactos, mais o botão Voltar.
+        Renderiza a seção 'CONFIGURAÇÃO — ÁUDIO E SISTEMA', incorporando os três
+        controles independentes de volume (0 a 10) e acesso rápido aos controles.
         """
-        title_surf = self.font_title.render("CONFIGURAÇÕES DE ÁUDIO", True, COLOR_CYAN)
+        title_surf = self.font_title.render("CONFIGURAÇÃO — ÁUDIO", True, COLOR_CYAN)
         surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 65)))
 
         sub_surf = self.font_body.render(
@@ -723,7 +1045,6 @@ class UIManager:
             st_surf = self.font_hud.render(status_txt, True, status_col)
             surface.blit(st_surf, (card_rect.right - 255, card_rect.y + 18))
 
-            # Slider discreto em Pixel Art com 10 blocos visuais + marcadores [-] e [+]
             minus_surf = self.font_subtitle.render("[-]", True, COLOR_CYAN if is_sel else COLOR_GRAY)
             surface.blit(minus_surf, (card_rect.x + 28, card_rect.y + 52))
 
@@ -760,7 +1081,6 @@ class UIManager:
             desc_surf = self.font_small.render(desc, True, COLOR_GRAY)
             surface.blit(desc_surf, (card_rect.x + 28, card_rect.y + 88))
 
-        # Linha 3: Botão para Voltar ao Menu Anterior
         is_back_sel = selected_row == 3
         btn_rect = pygame.Rect(SCREEN_WIDTH // 2 - 250, 568, 500, 50)
         pygame.draw.rect(
@@ -795,11 +1115,10 @@ class UIManager:
     def draw_music_credit_modal(
         self, surface: pygame.Surface, modal: MusicCreditModal
     ) -> None:
-        """Renderiza o modal não-bloqueante de créditos da música do lobby, se ativo."""
         modal.draw(surface, self.font_hud, self.font_body, self.font_small)
 
     # =========================================================================
-    # SAVES E LOJA
+    # SELECIONAR SAVE (COM CRIAÇÃO INTEGRADA) E LOJA
     # =========================================================================
 
     def draw_save_slots_screen(
@@ -810,8 +1129,8 @@ class UIManager:
         active_slot_number: Optional[int],
         confirm_delete_slot: Optional[int]
     ) -> None:
-        title_surf = self.font_title.render("GERENCIAMENTO DE SAVES", True, COLOR_CYAN)
-        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 55)))
+        title_surf = self.font_title.render("SELECIONAR SAVE (CRIAR / CONTINUAR)", True, COLOR_CYAN)
+        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 52)))
 
         for i in range(3):
             slot_num = i + 1
@@ -819,7 +1138,7 @@ class UIManager:
             is_selected = i == selected_slot_index
             is_active = active_slot_number == slot_num
 
-            card_rect = pygame.Rect(90, 105 + i * 175, SCREEN_WIDTH - 180, 155)
+            card_rect = pygame.Rect(80, 100 + i * 176, SCREEN_WIDTH - 160, 158)
             bg_color = (24, 32, 54) if is_selected else (15, 20, 34)
             border_color = COLOR_GREEN if is_selected else (COLOR_CYAN if is_active else COLOR_DARK_GRAY)
 
@@ -834,27 +1153,32 @@ class UIManager:
                     self.font_subtitle.render(f"{header_str} — [SLOT VAZIO]", True, COLOR_GRAY),
                     (card_rect.x + 24, card_rect.y + 22)
                 )
-                prompt_str = "Pressione [ENTER] ou [C] para criar um novo perfil neste slot."
+                prompt_str = "Pressione [ENTER] ou [C] para CRIAR NOVO SAVE neste slot."
                 surface.blit(
                     self.font_body.render(prompt_str, True, COLOR_YELLOW if is_selected else COLOR_GRAY),
                     (card_rect.x + 24, card_rect.y + 78)
                 )
             else:
-                name_str = f"{header_str}: {slot_data['player_name']}"
+                prog_tag = (
+                    "Campanha Concluída"
+                    if slot_data.get("phases_completed", 0) > 0
+                    else ("Campanha em Andamento" if slot_data.get("has_campaign_progress") else "Novo Perfil")
+                )
+                name_str = f"{header_str}: {slot_data['player_name']} ({prog_tag})"
                 surface.blit(
                     self.font_subtitle.render(name_str, True, COLOR_WHITE),
-                    (card_rect.x + 24, card_rect.y + 16)
+                    (card_rect.x + 24, card_rect.y + 14)
                 )
                 coins_str = f"Moedas: {slot_data['coins']} | Vida Extra: {slot_data.get('extra_life', 0)}"
                 surface.blit(
                     self.font_hud.render(coins_str, True, COLOR_GOLD),
-                    (card_rect.right - 340, card_rect.y + 18)
+                    (card_rect.right - 335, card_rect.y + 16)
                 )
 
                 col1 = [
-                    f"Maior Pontuação:   {slot_data['high_score']} pts",
-                    f"Maior Distância:   {float(slot_data['max_distance']):0.1f} m",
-                    f"Total de Partidas: {slot_data['total_matches']}"
+                    f"Maior Pontuação:    {slot_data['high_score']} pts",
+                    f"Maior Distância:    {float(slot_data['max_distance']):0.1f} m",
+                    f"Conquistas / Frag.: {slot_data.get('achievements_count', 0)}/5  |  {slot_data.get('fragments_count', 0)}/5"
                 ]
                 col2 = [
                     f"Asteroides / OVNIs: {slot_data['total_asteroids']} / {slot_data.get('total_ufos', 0)}",
@@ -864,21 +1188,21 @@ class UIManager:
                 for r_idx, text in enumerate(col1):
                     surface.blit(
                         self.font_small.render(text, True, COLOR_WHITE),
-                        (card_rect.x + 24, card_rect.y + 58 + r_idx * 26)
+                        (card_rect.x + 24, card_rect.y + 56 + r_idx * 27)
                     )
                 for r_idx, text in enumerate(col2):
                     surface.blit(
                         self.font_small.render(text, True, COLOR_GRAY),
-                        (card_rect.x + 400, card_rect.y + 58 + r_idx * 26)
+                        (card_rect.x + 415, card_rect.y + 56 + r_idx * 27)
                     )
 
         help_txt = (
-            "[SETAS] Escolher Slot | [ENTER] Selecionar/Criar | "
-            "[L] Loja | [X/DEL] Excluir Save | [ESC] Voltar"
+            "[SETAS] Escolher Slot | [ENTER] Selecionar / Criar Save | "
+            "[J] Jogar com este Save | [X/DEL] Excluir | [ESC] Voltar"
         )
         surface.blit(
             self.font_small.render(help_txt, True, COLOR_GREEN),
-            self.font_small.render(help_txt, True, COLOR_GREEN).get_rect(center=(SCREEN_WIDTH // 2, 680))
+            self.font_small.render(help_txt, True, COLOR_GREEN).get_rect(center=(SCREEN_WIDTH // 2, 684))
         )
 
         if confirm_delete_slot is not None:
@@ -891,8 +1215,8 @@ class UIManager:
             pygame.draw.rect(surface, COLOR_RED, modal, width=3, border_radius=10)
 
             warn1 = f"EXCLUIR PERMANENTEMENTE O SAVE {confirm_delete_slot}?"
-            warn2 = "Todas as moedas, melhorias e recordes deste slot serão"
-            warn3 = "apagados definitivamente e não poderão ser recuperados."
+            warn2 = "Todas as moedas, melhorias, conquistas e fragmentos deste slot"
+            warn3 = "serão apagados definitivamente e não poderão ser recuperados."
             act = "Pressione [S] para CONFIRMAR ou [N] / [ESC] para CANCELAR"
 
             surface.blit(
@@ -946,7 +1270,8 @@ class UIManager:
         surface: pygame.Surface,
         profile: Dict[str, Any],
         store_items: List[Dict[str, Any]],
-        selected_index: int
+        selected_index: int,
+        return_to_session: bool = False
     ) -> None:
         title_surf = self.font_title.render("LOJA DE MELHORIAS E HABILIDADES", True, COLOR_GOLD)
         surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 40)))
@@ -1017,10 +1342,16 @@ class UIManager:
                 (card.right - 265, card.y + 63)
             )
 
-        scroll_info = (
-            f"Item {selected_index + 1} de {total_items}  |  "
-            f"[SETAS CIMA/BAIXO] Navegar  |  [ENTER] Comprar  |  [ESC] Voltar"
-        )
+        if return_to_session:
+            scroll_info = (
+                f"Item {selected_index + 1}/{total_items}  |  [ENTER] Comprar  |  "
+                f"[R] Retornar Direto à Partida (Sem Slides)  |  [ESC] Voltar ao Resultado"
+            )
+        else:
+            scroll_info = (
+                f"Item {selected_index + 1} de {total_items}  |  "
+                f"[SETAS CIMA/BAIXO] Navegar  |  [ENTER] Comprar  |  [ESC] Voltar ao Menu"
+            )
         surface.blit(
             self.font_small.render(scroll_info, True, COLOR_GREEN),
             self.font_small.render(scroll_info, True, COLOR_GREEN).get_rect(center=(SCREEN_WIDTH // 2, 708))
@@ -1040,8 +1371,8 @@ class UIManager:
         surface.blit(p_surf, p_surf.get_rect(center=(SCREEN_WIDTH // 2, 260)))
         lines = [
             "[P] ou [ESC] - Retomar Partida",
-            "[R] - Salvar Moedas Obtidas e Reiniciar",
-            "[M] - Salvar Moedas Obtidas e Voltar ao Menu"
+            "[R] - Salvar Moedas Obtidas e Reiniciar Fase (Sem Slides)",
+            "[M] - Salvar Moedas Obtidas e Voltar ao Menu Principal"
         ]
         for idx, line in enumerate(lines):
             inst = self.font_body.render(line, True, COLOR_WHITE)
@@ -1091,16 +1422,18 @@ class UIManager:
             )
 
         actions = [
-            "[ENTER] ou [R] - Jogar Novamente",
-            "[L] - Ir para a Loja de Melhorias",
+            "[ENTER] ou [R] - Jogar Novamente (Sem rever Slides)",
+            "[L] - Abrir Loja de Melhorias (Mantém Sessão da Fase)",
             "[H] - Ver Ranking Top 10",
-            "[M] - Voltar ao Menu Principal",
+            "[M] - Encerrar Sessão e Voltar ao Menu Principal",
             "[ESC] - Sair do Jogo"
         ]
         for idx, act in enumerate(actions):
             c = COLOR_GREEN if idx == 0 else COLOR_CYAN
             surf = self.font_body.render(act, True, c)
             surface.blit(surf, surf.get_rect(center=(SCREEN_WIDTH // 2, 485 + idx * 34)))
+
+        self.draw_notifications(surface, start_y=40)
 
     def draw_high_scores(
         self,
@@ -1139,5 +1472,3 @@ class UIManager:
 
         back = self.font_body.render("Pressione [ESC], [ENTER] ou [M] para voltar", True, COLOR_GREEN)
         surface.blit(back, back.get_rect(center=(SCREEN_WIDTH // 2, 675)))
-
-        

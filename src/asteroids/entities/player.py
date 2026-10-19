@@ -1,4 +1,4 @@
-"""
+﻿"""
 Módulo da entidade Player (Nave Espacial controlada pelo jogador).
 Renderiza o sprite em pixel art (Nave.jpg) mantendo física inercial,
 rotação sem suavização, escudo, armas com superaquecimento, vida extra e poder sônico.
@@ -21,7 +21,7 @@ from asteroids.core.settings import (
     COLOR_YELLOW,
     COLOR_PURPLE
 )
-from asteroids.core.assets_manager import AssetManager
+from asteroids.core.asset_manager import AssetManager
 from asteroids.entities.projectile import Projectile
 from asteroids.entities.shield import ShieldSystem
 from asteroids.entities.weapon import WeaponSystem

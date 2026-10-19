@@ -1,4 +1,4 @@
-"""
+﻿"""
 Módulo da entidade UFO (OVNIs Inimigos) e seu gerador UFOSpawner.
 Renderiza o sprite em pixel art (UFO.png) mantendo a IA tática,
 os disparos hostis e o controle de surgimento progressivo por distância.
@@ -26,7 +26,7 @@ from asteroids.core.settings import (
     COLOR_PURPLE,
     COLOR_WHITE
 )
-from asteroids.core.assets_manager import AssetManager
+from asteroids.core.asset_manager import AssetManager
 from asteroids.entities.enemy_projectile import EnemyProjectile
 
 

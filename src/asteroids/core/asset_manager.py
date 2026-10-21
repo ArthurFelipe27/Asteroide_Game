@@ -10,6 +10,7 @@ from typing import Dict, Tuple, Optional, List
 import pygame
 
 from asteroids.core.paths import PROJECT_ROOT, SPRITES_DIR
+from asteroids.core.settings import DEFAULT_SHIP_COLOR_KEY, VALID_SHIP_COLOR_KEYS
 
 
 class AssetManager:
@@ -19,10 +20,40 @@ class AssetManager:
 
     SPRITE_PATHS: Dict[str, List[Path]] = {
         "player": [
-            SPRITES_DIR / "player" / "Nave.jpg",
             SPRITES_DIR / "player" / "Nave.png",
-            PROJECT_ROOT / "Nave.jpg",
+            SPRITES_DIR / "player" / "Nave.jpg",
+            PROJECT_ROOT / "Nave.png",
+            PROJECT_ROOT / "Nave.jpg"
+        ],
+        "ship_Nave.png": [
+            SPRITES_DIR / "player" / "Nave.png",
+            SPRITES_DIR / "player" / "Nave.jpg",
             PROJECT_ROOT / "Nave.png"
+        ],
+        "ship_Nave_Vermlho.png": [
+            SPRITES_DIR / "player" / "Nave_Vermlho.png",
+            SPRITES_DIR / "player" / "Nave-Vermelho.png",
+            SPRITES_DIR / "player" / "Nave_Vermelho.png",
+            PROJECT_ROOT / "Nave_Vermlho.png",
+            PROJECT_ROOT / "Nave-Vermelho.png"
+        ],
+        "ship_Nave_Azul.png": [
+            SPRITES_DIR / "player" / "Nave_Azul.png",
+            SPRITES_DIR / "player" / "Nave-Azul.png",
+            PROJECT_ROOT / "Nave_Azul.png",
+            PROJECT_ROOT / "Nave-Azul.png"
+        ],
+        "ship_Nave_Verde.png": [
+            SPRITES_DIR / "player" / "Nave_Verde.png",
+            SPRITES_DIR / "player" / "Nave-Verde.png",
+            PROJECT_ROOT / "Nave_Verde.png",
+            PROJECT_ROOT / "Nave-Verde.png"
+        ],
+        "ship_Nave_Roxo.png": [
+            SPRITES_DIR / "player" / "Nave_Roxo.png",
+            SPRITES_DIR / "player" / "Nave-Roxo.png",
+            PROJECT_ROOT / "Nave_Roxo.png",
+            PROJECT_ROOT / "Nave-Roxo.png"
         ],
         "asteroid_large": [
             SPRITES_DIR / "asteroids" / "Asteroide_Grande.jpg",
@@ -59,6 +90,7 @@ class AssetManager:
     def __init__(self) -> None:
         self._raw_cache: Dict[str, Optional[pygame.Surface]] = {}
         self._scaled_cache: Dict[Tuple[str, int, int], pygame.Surface] = {}
+        self._rotated_cache: Dict[Tuple[str, int, int], pygame.Surface] = {}
         self._campaign_raw_cache: Dict[str, Optional[pygame.Surface]] = {}
         self._campaign_scaled_cache: Dict[Tuple[str, int, int], Optional[pygame.Surface]] = {}
         self._campaign_errors: Dict[str, str] = {}
@@ -77,6 +109,59 @@ class AssetManager:
         for key in self.SPRITE_PATHS:
             self._load_clean_sprite(key)
         self._loaded = True
+
+    def get_ship_sprite(
+        self,
+        ship_color_key: Optional[str],
+        target_diameter: int = 46
+    ) -> Optional[pygame.Surface]:
+        """
+        Retorna o sprite da nave correspondente à cor escolhida.
+        Se a preferência estiver ausente, inválida ou o arquivo não existir,
+        utiliza 'Nave.png' (Laranja Padrão) de forma segura.
+        """
+        safe_key = (
+            ship_color_key
+            if ship_color_key in VALID_SHIP_COLOR_KEYS
+            else DEFAULT_SHIP_COLOR_KEY
+        )
+        asset_key = f"ship_{safe_key}"
+        surf = self.get_sprite(asset_key, target_diameter=target_diameter, keep_aspect=True)
+        if surf is not None:
+            return surf
+        if safe_key != DEFAULT_SHIP_COLOR_KEY:
+            fallback = self.get_sprite(
+                f"ship_{DEFAULT_SHIP_COLOR_KEY}",
+                target_diameter=target_diameter,
+                keep_aspect=True
+            )
+            if fallback is not None:
+                return fallback
+        return self.get_sprite("player", target_diameter=target_diameter, keep_aspect=True)
+
+    def get_rotated_sprite(
+        self,
+        key: str,
+        target_diameter: int,
+        snapped_angle_deg: int
+    ) -> Optional[pygame.Surface]:
+        """
+        Retorna do cache uma superfície já rotacionada para o ângulo discretizado,
+        evitando realocar e rotacionar superfícies a cada frame ou fragmentação.
+        """
+        norm_angle = int(snapped_angle_deg) % 360
+        rot_key = (key, int(target_diameter), norm_angle)
+        if rot_key in self._rotated_cache:
+            return self._rotated_cache[rot_key]
+
+        base = self.get_sprite(key, target_diameter=target_diameter, keep_aspect=True)
+        if base is None:
+            return None
+
+        rotated = pygame.transform.rotate(base, -norm_angle)
+        rotated = self._safe_convert_alpha(rotated)
+        self._rotated_cache[rot_key] = rotated
+        return rotated
 
     def _resolve_file_path(self, key: str) -> Optional[Path]:
         for candidate in self.SPRITE_PATHS.get(key, []):
@@ -251,16 +336,13 @@ class AssetManager:
         if cache_key in self._campaign_scaled_cache:
             return self._campaign_scaled_cache[cache_key], self._campaign_errors.get(norm_rel)
 
-        # Candidatos de busca para encontrar a imagem onde quer que o PyInstaller a tenha colocado
         candidate_paths = [
             PROJECT_ROOT / Path(norm_rel),
             PROJECT_ROOT / "_internal" / Path(norm_rel),
-            # Variações caso a pasta 'sprites' tenha sido omitida no empacotamento
             PROJECT_ROOT / Path(norm_rel.replace("sprites/", "")),
             PROJECT_ROOT / "_internal" / Path(norm_rel.replace("sprites/", "")),
         ]
 
-        # Se estiver em modo frozen (executável empacotado), adiciona também o _MEIPASS
         if getattr(sys, "frozen", False):
             base_bundle = Path(getattr(sys, "_MEIPASS", PROJECT_ROOT))
             candidate_paths.extend([

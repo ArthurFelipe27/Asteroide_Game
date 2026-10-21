@@ -511,10 +511,59 @@ class AchievementAndLoreSystem:
     def __init__(self, db: DatabaseManager) -> None:
         self.db = db
         self.session = SessionCombatTracker()
+        self._cached_save_id: Optional[int] = None
+        self._cached_unlocked_keys: Set[str] = set()
+        self._cached_ufo_kills: int = 0
+        self._cached_weapon_ast_kills: int = 0
+        self._pending_ufo_kills_db: int = 0
+        self._pending_weapon_ast_kills_db: int = 0
+
+    def _ensure_save_cache(self, save_id: int) -> None:
+        """Carrega os contadores e conquistas do save uma única vez para a memória."""
+        if self._cached_save_id == save_id:
+            return
+        self.flush_pending_stats()
+        self._cached_save_id = save_id
+        self._cached_unlocked_keys = set(self.db.get_unlocked_achievements(save_id).keys())
+        self._cached_ufo_kills = self.db.get_total_ufos_destroyed(save_id)
+        self._cached_weapon_ast_kills = self.db.get_weapon_asteroids_destroyed(save_id)
+        self._pending_ufo_kills_db = 0
+        self._pending_weapon_ast_kills_db = 0
+
+    def flush_pending_stats(self) -> None:
+        """Persiste em lote no SQLite quaisquer abates acumulados durante a sessão."""
+        if self._cached_save_id is None:
+            return
+        if self._pending_ufo_kills_db > 0:
+            self._cached_ufo_kills = self.db.increment_ufo_kills(
+                self._cached_save_id, count=self._pending_ufo_kills_db
+            )
+            self._pending_ufo_kills_db = 0
+        if self._pending_weapon_ast_kills_db > 0:
+            self._cached_weapon_ast_kills = self.db.increment_weapon_asteroid_kills(
+                self._cached_save_id, count=self._pending_weapon_ast_kills_db
+            )
+            self._pending_weapon_ast_kills_db = 0
 
     def reset_session_trackers(self) -> None:
-        """Reinicia todos os rastreadores temporários de tentativa para uma nova partida."""
+        """Salva estatísticas pendentes e reinicia os rastreadores temporários de tentativa."""
+        self.flush_pending_stats()
         self.session.reset()
+
+    def _try_unlock(
+        self, save_id: int, achievement_key: str
+    ) -> Optional[AchievementDefinition]:
+        if achievement_key not in ACHIEVEMENTS_BY_KEY:
+            return None
+        self._ensure_save_cache(save_id)
+        if achievement_key in self._cached_unlocked_keys:
+            return None
+        self.flush_pending_stats()
+        if self.db.unlock_achievement(save_id, achievement_key):
+            self._cached_unlocked_keys.add(achievement_key)
+            return ACHIEVEMENTS_BY_KEY[achievement_key]
+        self._cached_unlocked_keys.add(achievement_key)
+        return None
 
     def _try_unlock(
         self, save_id: int, achievement_key: str
@@ -627,18 +676,25 @@ class AchievementAndLoreSystem:
         return newly_unlocked
 
     def on_asteroid_destroyed_by_weapon(
-        self, save_id: Optional[int], count: int = 1
+        self,
+        save_id: Optional[int],
+        count: int = 1,
+        defer_db_write: bool = False
     ) -> List[AchievementDefinition]:
-        """
-        Contabiliza asteroides destruídos diretamente por armas da nave
-        e avalia 'Mineração Agressiva' (250 asteroides).
-        """
         if save_id is None or count <= 0:
             return []
 
-        total_asts = self.db.increment_weapon_asteroid_kills(save_id, count=count)
+        self._ensure_save_cache(save_id)
+        if defer_db_write:
+            self._pending_weapon_ast_kills_db += count
+            self._cached_weapon_ast_kills += count
+        else:
+            self._cached_weapon_ast_kills = self.db.increment_weapon_asteroid_kills(
+                save_id, count=count
+            )
+
         newly_unlocked: List[AchievementDefinition] = []
-        if total_asts >= 250:
+        if self._cached_weapon_ast_kills >= 250:
             ach = self._try_unlock(save_id, "aggressive_mining")
             if ach:
                 newly_unlocked.append(ach)
@@ -649,27 +705,27 @@ class AchievementAndLoreSystem:
         save_id: Optional[int],
         count: int = 1,
         by_shield_ram: bool = False,
-        player_survived: bool = True
+        player_survived: bool = True,
+        defer_db_write: bool = False
     ) -> List[AchievementDefinition]:
-        """
-        Registra destruição válida de OVNI pirata pelo jogador e avalia:
-        - 'Detetive de OVNIs' (1º OVNI)
-        - 'John Wick?' (100 naves piratas acumuladas)
-        - 'Reflexo Quântico' (5 OVNIs em < 4,0 segundos)
-        - 'Perigo Duplo' (se destruído por colisão com escudo ativo e jogador sobreviveu)
-        """
         if save_id is None or count <= 0:
             return []
 
-        total_ufos = self.db.increment_ufo_kills(save_id, count=count)
+        self._ensure_save_cache(save_id)
+        if defer_db_write:
+            self._pending_ufo_kills_db += count
+            self._cached_ufo_kills += count
+        else:
+            self._cached_ufo_kills = self.db.increment_ufo_kills(save_id, count=count)
+
         newly_unlocked: List[AchievementDefinition] = []
 
-        if total_ufos >= 1:
+        if self._cached_ufo_kills >= 1:
             ach = self._try_unlock(save_id, "ufo_detective")
             if ach:
                 newly_unlocked.append(ach)
 
-        if total_ufos >= 100:
+        if self._cached_ufo_kills >= 100:
             ach = self._try_unlock(save_id, "john_wick")
             if ach:
                 newly_unlocked.append(ach)

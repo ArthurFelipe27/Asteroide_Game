@@ -16,7 +16,9 @@ from asteroids.core.settings import (
     BOSS_REWARD_COINS,
     BOSS_REWARD_EVENT_KEY,
     EXTRA_LIFE_KEY,
-    EXTRA_LIFE_MAX_UNITS
+    EXTRA_LIFE_MAX_UNITS,
+    DEFAULT_SHIP_COLOR_KEY,
+    VALID_SHIP_COLOR_KEYS
 )
 
 
@@ -46,6 +48,7 @@ class DatabaseManager:
             coins INTEGER NOT NULL DEFAULT 0 CHECK (coins >= 0),
             total_ufos_destroyed INTEGER NOT NULL DEFAULT 0 CHECK (total_ufos_destroyed >= 0),
             weapon_asteroids_destroyed INTEGER NOT NULL DEFAULT 0 CHECK (weapon_asteroids_destroyed >= 0),
+            ship_color TEXT NOT NULL DEFAULT 'Nave.png',
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
@@ -172,9 +175,10 @@ class DatabaseManager:
                 if col_name not in existing_score_cols:
                     cursor.execute(f"ALTER TABLE scores ADD COLUMN {col_name} {col_def};")
 
-            # Migração incremental na tabela 'save_slots' para contadores persistentes por arma/OVNI
+            # Migração incremental na tabela 'save_slots' para contadores e cor da nave
             cursor.execute("PRAGMA table_info(save_slots);")
             existing_save_cols = {row["name"] for row in cursor.fetchall()}
+
             if "total_ufos_destroyed" not in existing_save_cols:
                 cursor.execute(
                     "ALTER TABLE save_slots ADD COLUMN total_ufos_destroyed INTEGER NOT NULL DEFAULT 0;"
@@ -203,6 +207,11 @@ class DatabaseManager:
                     """
                 )
 
+            if "ship_color" not in existing_save_cols:
+                cursor.execute(
+                    "ALTER TABLE save_slots ADD COLUMN ship_color TEXT NOT NULL DEFAULT 'Nave.png';"
+                )
+
             cursor.execute(create_index_sql)
             conn.commit()
             return True
@@ -226,10 +235,10 @@ class DatabaseManager:
         insert_sql = """
         INSERT INTO save_slots (
             slot_number, player_name, coins,
-            total_ufos_destroyed, weapon_asteroids_destroyed,
+            total_ufos_destroyed, weapon_asteroids_destroyed, ship_color,
             created_at, updated_at
         )
-        VALUES (?, ?, ?, 0, 0, ?, ?);
+        VALUES (?, ?, ?, 0, 0, ?, ?, ?);
         """
         conn = None
         try:
@@ -237,7 +246,14 @@ class DatabaseManager:
             cursor = conn.cursor()
             cursor.execute(
                 insert_sql,
-                (slot_number, clean_name, INITIAL_PROFILE_COINS, now_str, now_str)
+                (
+                    slot_number,
+                    clean_name,
+                    INITIAL_PROFILE_COINS,
+                    DEFAULT_SHIP_COLOR_KEY,
+                    now_str,
+                    now_str
+                )
             )
             conn.commit()
             return cursor.lastrowid
@@ -256,6 +272,7 @@ class DatabaseManager:
             s.coins,
             s.total_ufos_destroyed,
             s.weapon_asteroids_destroyed,
+            s.ship_color,
             s.created_at,
             s.updated_at,
             COALESCE((SELECT MAX(sc.score) FROM scores sc WHERE sc.save_id = s.id), 0) AS high_score,
@@ -293,6 +310,11 @@ class DatabaseManager:
                 int(profile.get("matches_asteroids", 0))
             )
 
+            raw_color = profile.get("ship_color") or DEFAULT_SHIP_COLOR_KEY
+            profile["ship_color"] = (
+                raw_color if raw_color in VALID_SHIP_COLOR_KEYS else DEFAULT_SHIP_COLOR_KEY
+            )
+
             cursor.execute(
                 "SELECT upgrade_key FROM upgrades WHERE save_id = ? ORDER BY id ASC;",
                 (profile["id"],)
@@ -314,7 +336,6 @@ class DatabaseManager:
             profile["achievements"] = {
                 r["achievement_key"]: r["unlocked_at"] for r in cursor.fetchall()
             }
-            # Contabiliza apenas conquistas presentes no catálogo oficial de 20 conquistas
             from asteroids.systems.achievement_manager import ACHIEVEMENTS_BY_KEY
             profile["achievements_count"] = sum(
                 1 for k in profile["achievements"] if k in ACHIEVEMENTS_BY_KEY
@@ -393,6 +414,55 @@ class DatabaseManager:
                 conn.rollback()
             print(f"[ERRO SQLite] Falha ao excluir slot {slot_number}: {err}")
             return False
+        finally:
+            if conn:
+                conn.close()
+
+    # =========================================================================
+    # PERSONALIZAÇÃO DE CORES DA NAVE POR SAVE SLOT
+    # =========================================================================
+
+    def update_ship_color(self, save_id: int, ship_color: str) -> bool:
+        """Salva a preferência de cor da nave exclusivamente para o save_id informado."""
+        safe_color = (
+            ship_color if ship_color in VALID_SHIP_COLOR_KEYS else DEFAULT_SHIP_COLOR_KEY
+        )
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE;")
+            cursor.execute(
+                "UPDATE save_slots SET ship_color = ?, updated_at = ? WHERE id = ?;",
+                (safe_color, now_str, int(save_id))
+            )
+            if cursor.rowcount == 0:
+                conn.rollback()
+                return False
+            conn.commit()
+            return True
+        except sqlite3.Error:
+            if conn:
+                conn.rollback()
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    def get_ship_color(self, save_id: int) -> str:
+        """Recupera a cor da nave registrada no save_id (ou 'Nave.png' por padrão)."""
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("SELECT ship_color FROM save_slots WHERE id = ?;", (int(save_id),))
+            row = cursor.fetchone()
+            if row and row["ship_color"] in VALID_SHIP_COLOR_KEYS:
+                return str(row["ship_color"])
+            return DEFAULT_SHIP_COLOR_KEY
+        except sqlite3.Error:
+            return DEFAULT_SHIP_COLOR_KEY
         finally:
             if conn:
                 conn.close()

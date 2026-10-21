@@ -1,7 +1,8 @@
 ﻿"""
 Módulo da entidade Player (Nave Espacial controlada pelo jogador).
-Renderiza o sprite em pixel art (Nave.jpg) mantendo física inercial,
-rotação sem suavização, escudo, armas com superaquecimento, vida extra e poder sônico.
+Renderiza o sprite em pixel art correspondente à cor selecionada pelo jogador,
+mantendo física inercial, rotação sem suavização, escudo, armas com superaquecimento,
+vida extra e poder sônico.
 """
 
 import math
@@ -17,6 +18,8 @@ from asteroids.core.settings import (
     PLAYER_FRICTION,
     PLAYER_MAX_SPEED,
     PLAYER_SHOOT_COOLDOWN,
+    DEFAULT_SHIP_COLOR_KEY,
+    VALID_SHIP_COLOR_KEYS,
     COLOR_ORANGE,
     COLOR_YELLOW,
     COLOR_PURPLE
@@ -31,9 +34,9 @@ from asteroids.ui.shop import ShopManager
 
 
 class Player(pygame.sprite.Sprite):
-    """Representa a nave do jogador com sprite em pixel art e subsistemas integrados."""
+    """Representa a nave do jogador com sprite em pixel art customizável e subsistemas integrados."""
 
-    def __init__(self) -> None:
+    def __init__(self, ship_color: str = DEFAULT_SHIP_COLOR_KEY) -> None:
         super().__init__()
         self.radius = PLAYER_RADIUS
         self.pos = pygame.Vector2(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2)
@@ -50,21 +53,38 @@ class Player(pygame.sprite.Sprite):
         self.sonic_power = SonicPowerSystem()
 
         self.assets = AssetManager.get_instance()
-        self.base_sprite = self.assets.get_sprite("player", target_diameter=46)
+        self.ship_color: str = (
+            ship_color if ship_color in VALID_SHIP_COLOR_KEYS else DEFAULT_SHIP_COLOR_KEY
+        )
+        self.base_sprite = self.assets.get_ship_sprite(self.ship_color, target_diameter=46)
 
         surface_size = 68
         self.image = pygame.Surface((surface_size, surface_size), pygame.SRCALPHA)
         self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
         self._render_ship()
 
+    def set_ship_color(self, ship_color: Optional[str]) -> str:
+        """
+        Atualiza imediatamente a cor/aparência da nave sem alterar nenhum atributo
+        físico ou de combate. Faz fallback seguro para 'Nave.png'.
+        """
+        safe_color = (
+            ship_color if ship_color in VALID_SHIP_COLOR_KEYS else DEFAULT_SHIP_COLOR_KEY
+        )
+        self.ship_color = safe_color
+        self.base_sprite = self.assets.get_ship_sprite(self.ship_color, target_diameter=46)
+        self._render_ship()
+        return self.ship_color
+
     def reset(
         self,
         unlocked_upgrades: Optional[List[str]] = None,
-        extra_life_units: int = 0
+        extra_life_units: int = 0,
+        ship_color: Optional[str] = None
     ) -> None:
         """
-        Reinicia a nave aplicando automaticamente as melhorias permanentes
-        (incluindo nível de resfriamento térmico) e a Vida Extra do perfil ativo.
+        Reinicia a nave aplicando automaticamente as melhorias permanentes,
+        a Vida Extra e a cor de nave associada ao perfil ativo.
         """
         self.pos.update(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2)
         self.velocity.update(0, 0)
@@ -73,6 +93,12 @@ class Player(pygame.sprite.Sprite):
         self.is_thrusting = False
         self.alive_status = True
         self._fired_since_last_update = False
+
+        if ship_color is not None:
+            self.ship_color = (
+                ship_color if ship_color in VALID_SHIP_COLOR_KEYS else DEFAULT_SHIP_COLOR_KEY
+            )
+        self.base_sprite = self.assets.get_ship_sprite(self.ship_color, target_diameter=46)
 
         loadout = ShopManager.resolve_starting_loadout(
             unlocked_upgrades or [], extra_life_units=extra_life_units
@@ -84,9 +110,6 @@ class Player(pygame.sprite.Sprite):
 
         self.extra_life.reset(available_units=loadout["extra_life_units"])
         self.sonic_power.reset(unlocked=loadout["sonic_unlocked"])
-
-        if self.base_sprite is None:
-            self.base_sprite = self.assets.get_sprite("player", target_diameter=46)
 
         self._render_ship()
         self.rect.center = (round(self.pos.x), round(self.pos.y))

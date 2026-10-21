@@ -104,3 +104,19 @@ class SaveManager:
             self._auto_select_most_recent_save()
 
         return True, f"Save {slot_number} excluído permanentemente."
+
+    def set_active_ship_color(self, ship_color: str) -> Tuple[bool, str]:
+        """Persiste a cor de nave selecionada no save ativo e atualiza o perfil em memória."""
+        from asteroids.core.settings import DEFAULT_SHIP_COLOR_KEY, VALID_SHIP_COLOR_KEYS
+        if not self.has_active_save():
+            return False, "Nenhum save ativo selecionado."
+
+        safe_color = (
+            ship_color if ship_color in VALID_SHIP_COLOR_KEYS else DEFAULT_SHIP_COLOR_KEY
+        )
+        save_id = int(self.active_profile["id"])
+        if not self.db.update_ship_color(save_id, safe_color):
+            return False, "Falha ao salvar a cor da nave no banco de dados."
+
+        self.active_profile["ship_color"] = safe_color
+        return True, safe_color

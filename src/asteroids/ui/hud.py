@@ -24,7 +24,9 @@ from asteroids.core.settings import (
     COLOR_RED,
     COLOR_CRIMSON,
     COLOR_ORANGE,
-    COLOR_PURPLE
+    COLOR_PURPLE,
+    SHIP_COLOR_OPTIONS,
+    DEFAULT_SHIP_COLOR_KEY
 )
 from asteroids.core.asset_manager import AssetManager
 from asteroids.core.audio_settings import AudioSettings
@@ -1484,3 +1486,240 @@ class UIManager:
 
         back = self.font_body.render("Pressione [ESC], [ENTER] ou [M] para voltar", True, COLOR_GREEN)
         surface.blit(back, back.get_rect(center=(SCREEN_WIDTH // 2, 675)))
+
+    # =========================================================================
+    # SEÇÃO: PERSONALIZAR NAVE (5 CORES EM PIXEL ART)
+    # =========================================================================
+
+    @staticmethod
+    def get_ship_color_card_rects() -> List[pygame.Rect]:
+        """Retorna os retângulos dos 5 cards de cores para suporte a clique de mouse."""
+        rects: List[pygame.Rect] = []
+        card_w = 164
+        card_h = 270
+        gap = 16
+        total_w = len(SHIP_COLOR_OPTIONS) * card_w + (len(SHIP_COLOR_OPTIONS) - 1) * gap
+        start_x = (SCREEN_WIDTH - total_w) // 2
+        y = 195
+        for idx in range(len(SHIP_COLOR_OPTIONS)):
+            rects.append(pygame.Rect(start_x + idx * (card_w + gap), y, card_w, card_h))
+        return rects
+
+    def draw_ship_customization_screen(
+        self,
+        surface: pygame.Surface,
+        active_profile: Optional[Dict[str, Any]],
+        selected_index: int
+    ) -> None:
+        """
+        Renderiza a interface de seleção de aparência da nave com prévia visual
+        dos 5 sprites originais em pixel art.
+        """
+        title_surf = self.font_title.render("HANGAR — PERSONALIZAR NAVE", True, COLOR_CYAN)
+        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 58)))
+
+        sub_surf = self.font_body.render(
+            "Escolha a pintura do seu caça espacial (exclusiva por Slot de Save):",
+            True,
+            COLOR_GRAY
+        )
+        surface.blit(sub_surf, sub_surf.get_rect(center=(SCREEN_WIDTH // 2, 102)))
+
+        equipped_key = (
+            active_profile.get("ship_color", DEFAULT_SHIP_COLOR_KEY)
+            if active_profile
+            else DEFAULT_SHIP_COLOR_KEY
+        )
+
+        if active_profile:
+            prof_txt = (
+                f"SAVE ATIVO: Slot {active_profile['slot_number']} ({active_profile['player_name']})"
+            )
+            p_surf = self.font_hud.render(prof_txt, True, COLOR_GOLD)
+            surface.blit(p_surf, p_surf.get_rect(center=(SCREEN_WIDTH // 2, 140)))
+
+        assets = AssetManager.get_instance()
+        card_rects = self.get_ship_color_card_rects()
+
+        for idx, opt in enumerate(SHIP_COLOR_OPTIONS):
+            card = card_rects[idx]
+            is_cursor = idx == selected_index
+            is_equipped = opt["key"] == equipped_key
+            accent_rgb = opt["preview_rgb"]
+
+            bg_col = (24, 34, 58) if is_cursor else ((18, 26, 42) if is_equipped else (12, 16, 28))
+            border_col = COLOR_GOLD if is_cursor else (COLOR_GREEN if is_equipped else COLOR_DARK_GRAY)
+            border_w = 3 if (is_cursor or is_equipped) else 2
+
+            pygame.draw.rect(surface, bg_col, card, border_radius=10)
+            pygame.draw.rect(surface, border_col, card, width=border_w, border_radius=10)
+
+            # Moldura interna de prévia do sprite em pixel art
+            preview_box = pygame.Rect(card.x + 20, card.y + 22, card.width - 40, 124)
+            pygame.draw.rect(surface, (8, 10, 18), preview_box, border_radius=8)
+            pygame.draw.rect(surface, accent_rgb, preview_box, width=1, border_radius=8)
+
+            ship_surf = assets.get_ship_sprite(opt["key"], target_diameter=74)
+            if ship_surf is not None:
+                # Exibe a nave apontando para cima (como na partida)
+                s_rect = ship_surf.get_rect(center=preview_box.center)
+                surface.blit(ship_surf, s_rect)
+
+            # Indicador cromático e nome da opção
+            swatch_rect = pygame.Rect(card.centerx - 24, preview_box.bottom + 14, 48, 8)
+            pygame.draw.rect(surface, accent_rgb, swatch_rect, border_radius=3)
+
+            name_col = COLOR_GOLD if is_cursor else COLOR_WHITE
+            name_lines = wrap_text_lines(opt["name"], self.font_hud, card.width - 16)
+            for l_i, line in enumerate(name_lines[:2]):
+                n_surf = self.font_hud.render(line, True, name_col)
+                surface.blit(
+                    n_surf,
+                    n_surf.get_rect(center=(card.centerx, preview_box.bottom + 42 + l_i * 22))
+                )
+
+            if is_equipped:
+                st_txt = "[ EQUIPADA ]"
+                st_col = COLOR_GREEN
+            elif is_cursor:
+                st_txt = "[ ENTER: USAR ]"
+                st_col = COLOR_YELLOW
+            else:
+                st_txt = "DISPONÍVEL"
+                st_col = COLOR_GRAY
+
+            st_surf = self.font_small.render(st_txt, True, st_col)
+            surface.blit(st_surf, st_surf.get_rect(center=(card.centerx, card.bottom - 24)))
+
+        info_panel = pygame.Rect(SCREEN_WIDTH // 2 - 360, 500, 720, 92)
+        pygame.draw.rect(surface, (15, 20, 34), info_panel, border_radius=8)
+        pygame.draw.rect(surface, COLOR_DARK_GRAY, info_panel, width=2, border_radius=8)
+
+        sel_opt = SHIP_COLOR_OPTIONS[max(0, min(selected_index, len(SHIP_COLOR_OPTIONS) - 1))]
+        i1 = self.font_hud.render(
+            f"Selecionada: {sel_opt['name']}  ({sel_opt['filename']})",
+            True,
+            COLOR_CYAN
+        )
+        i2 = self.font_small.render(
+            "Nota: A pintura altera exclusivamente o visual da nave, mantendo velocidade, hitbox e armas.",
+            True,
+            COLOR_GRAY
+        )
+        surface.blit(i1, i1.get_rect(center=(SCREEN_WIDTH // 2, info_panel.y + 30)))
+        surface.blit(i2, i2.get_rect(center=(SCREEN_WIDTH // 2, info_panel.y + 64)))
+
+        back_btn = pygame.Rect(SCREEN_WIDTH // 2 - 260, 620, 520, 46)
+        pygame.draw.rect(surface, (20, 48, 36), back_btn, border_radius=8)
+        pygame.draw.rect(surface, COLOR_GREEN, back_btn, width=2, border_radius=8)
+        b_surf = self.font_hud.render(
+            "[ENTER] Confirmar Cor   |   [ESC / BACKSPACE] Voltar ao Menu",
+            True,
+            COLOR_GREEN
+        )
+        surface.blit(b_surf, b_surf.get_rect(center=back_btn.center))
+
+        footer = "Use [SETAS ESQ/DIR] ou [CLIQUE DO MOUSE] para escolher e [ENTER] para equipar"
+        f_surf = self.font_small.render(footer, True, COLOR_GRAY)
+        surface.blit(f_surf, f_surf.get_rect(center=(SCREEN_WIDTH // 2, 704)))
+        self.draw_notifications(surface, start_y=668)
+
+    # =========================================================================
+    # MODAL DE PAUSA REFORMULADO (4 BOTÕES INTERATIVOS)
+    # =========================================================================
+
+    PAUSE_BUTTON_LABELS = [
+        "Continuar",
+        "Reiniciar Fase",
+        "Configurações de Áudio",
+        "Voltar ao Menu"
+    ]
+
+    @staticmethod
+    def get_pause_button_rects() -> List[pygame.Rect]:
+        """Retorna os retângulos dos 4 botões do modal de pausa para mouse e teclado."""
+        btn_w = 420
+        btn_h = 52
+        gap = 16
+        start_x = (SCREEN_WIDTH - btn_w) // 2
+        start_y = 268
+        return [
+            pygame.Rect(start_x, start_y + idx * (btn_h + gap), btn_w, btn_h)
+            for idx in range(4)
+        ]
+
+    def draw_pause_overlay(
+        self,
+        surface: pygame.Surface,
+        selected_index: int = 0
+    ) -> None:
+        """
+        Renderiza o novo modal de pausa integrado à identidade visual retrô do jogo,
+        com suporte a navegação por teclado e mouse.
+        """
+        overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        overlay.fill((6, 9, 18, 205))
+        surface.blit(overlay, (0, 0))
+
+        modal_rect = pygame.Rect(SCREEN_WIDTH // 2 - 260, 140, 520, 445)
+        pygame.draw.rect(surface, (14, 20, 36), modal_rect, border_radius=12)
+        pygame.draw.rect(surface, COLOR_CYAN, modal_rect, width=3, border_radius=12)
+
+        # Cantoneiras decorativas em pixel art nos 4 cantos do modal
+        corner_len = 18
+        for cx, cy, dx, dy in (
+            (modal_rect.left + 8, modal_rect.top + 8, 1, 1),
+            (modal_rect.right - 8, modal_rect.top + 8, -1, 1),
+            (modal_rect.left + 8, modal_rect.bottom - 8, 1, -1),
+            (modal_rect.right - 8, modal_rect.bottom - 8, -1, -1)
+        ):
+            pygame.draw.line(surface, COLOR_GOLD, (cx, cy), (cx + dx * corner_len, cy), 3)
+            pygame.draw.line(surface, COLOR_GOLD, (cx, cy), (cx, cy + dy * corner_len), 3)
+
+        p_surf = self.font_title.render("JOGO PAUSADO", True, COLOR_GOLD)
+        surface.blit(p_surf, p_surf.get_rect(center=(SCREEN_WIDTH // 2, modal_rect.y + 52)))
+
+        sub_surf = self.font_small.render(
+            "SIMULAÇÃO SUSPENSA — TEMPORIZADORES E SISTEMAS EM ESPERA",
+            True,
+            COLOR_CYAN
+        )
+        surface.blit(sub_surf, sub_surf.get_rect(center=(SCREEN_WIDTH // 2, modal_rect.y + 88)))
+
+        pygame.draw.line(
+            surface,
+            COLOR_DARK_GRAY,
+            (modal_rect.x + 36, modal_rect.y + 108),
+            (modal_rect.right - 36, modal_rect.y + 108),
+            2
+        )
+
+        btn_rects = self.get_pause_button_rects()
+        for idx, label in enumerate(self.PAUSE_BUTTON_LABELS):
+            b_rect = btn_rects[idx]
+            is_sel = idx == selected_index
+
+            if is_sel:
+                bg_col = (26, 52, 48) if idx == 0 else (28, 38, 66)
+                border_col = COLOR_GREEN if idx == 0 else COLOR_GOLD
+                txt_col = COLOR_GREEN if idx == 0 else COLOR_YELLOW
+                prefix = ">>  "
+                suffix = "  <<"
+            else:
+                bg_col = (18, 24, 42)
+                border_col = COLOR_DARK_GRAY
+                txt_col = COLOR_WHITE
+                prefix = ""
+                suffix = ""
+
+            pygame.draw.rect(surface, bg_col, b_rect, border_radius=8)
+            pygame.draw.rect(surface, border_col, b_rect, width=2, border_radius=8)
+
+            lbl_surf = self.font_subtitle.render(f"{prefix}{label}{suffix}", True, txt_col)
+            surface.blit(lbl_surf, lbl_surf.get_rect(center=b_rect.center))
+
+        footer_hint = (
+            "[SETAS / MOUSE] Selecionar   |   [ENTER / CLIQUE] Confirmar   |   [ESC / P] Continuar"
+        )
+        f_surf = self.font_small.render(footer_hint, True, COLOR_GRAY)
+        surface.blit(f_surf, f_surf.get_rect(center=(SCREEN_WIDTH // 2, modal_rect.bottom - 24)))

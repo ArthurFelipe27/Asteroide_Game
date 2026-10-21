@@ -399,3 +399,88 @@ class TestLobbyNavigationAndSessionShopFlow(unittest.TestCase):
         self.assertEqual(self.game.state, "PHASE_SELECT")
         self.game.select_phase_and_start_intro()
         self.assertEqual(self.game.state, "STORY_INTRO")
+
+class TestShipCustomizationPauseModalAndCollisionPerformance(unittest.TestCase):
+    def setUp(self) -> None:
+        pygame.init()
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.db_path = os.path.join(self.temp_dir.name, "test_features.db")
+        self.game = AsteroidsGame()
+        self.game.db = DatabaseManager(self.db_path)
+        self.game.save_manager = SaveManager(self.game.db)
+        self.game.achievement_system = AchievementAndLoreSystem(self.game.db)
+
+        self.game.save_manager.create_save(1, "PilotoUm")
+        self.game.save_manager.create_save(2, "PilotoDois")
+
+    def tearDown(self) -> None:
+        try:
+            self.temp_dir.cleanup()
+        except PermissionError:
+            pass
+
+    def test_ship_color_persistence_per_save_slot_and_safe_fallback(self) -> None:
+        # Slot 1 seleciona 'Nave_Vermlho.png'
+        self.game.save_manager.select_slot(1)
+        ok, saved_key = self.game.save_manager.set_active_ship_color("Nave_Vermlho.png")
+        self.assertTrue(ok)
+        self.assertEqual(saved_key, "Nave_Vermlho.png")
+
+        self.game.start_new_game()
+        self.assertEqual(self.game.player.ship_color, "Nave_Vermlho.png")
+        self.assertEqual(self.game.player.radius, 16)
+
+        # Slot 2 deve continuar com o padrão 'Nave.png' (isolamento entre slots)
+        self.game.save_manager.select_slot(2)
+        self.assertEqual(self.game.save_manager.active_profile["ship_color"], "Nave.png")
+
+        # Fallback seguro caso uma chave inválida seja informada
+        self.game.save_manager.set_active_ship_color("Cor_Inexistente.png")
+        self.assertEqual(self.game.save_manager.active_profile["ship_color"], "Nave.png")
+
+        # Renderiza tela de personalização sem erros
+        self.game.open_ship_customization_screen()
+        self.assertEqual(self.game.state, "SHIP_CUSTOMIZATION")
+        self.game.render()
+
+    def test_redesigned_pause_modal_buttons_and_simulation_freeze(self) -> None:
+        self.game.save_manager.select_slot(1)
+        self.game.start_new_game()
+        self.assertEqual(self.game.state, "PLAYING")
+
+        # Inicia recarga do escudo e pausa o jogo
+        self.game.player.shield.absorb_impact()
+        cooldown_before = self.game.player.shield.cooldown_remaining
+        dist_before = self.game.scoring.distance_meters
+
+        self.game.pause_gameplay()
+        self.assertEqual(self.game.state, "PAUSED")
+        self.game.render()
+
+        # Avançar update_simulation enquanto pausado NÃO move a nave nem reduz cooldowns
+        self.game.update_simulation(2.0)
+        self.assertEqual(self.game.scoring.distance_meters, dist_before)
+        self.assertAlmostEqual(
+            self.game.player.shield.cooldown_remaining, cooldown_before, places=4
+        )
+
+        # Botão 3 (índice 2): abrir Configurações de Áudio a partir da pausa e voltar para PAUSED
+        self.game._execute_pause_modal_action(2)
+        self.assertEqual(self.game.state, "AUDIO_SETTINGS")
+        self.game.close_audio_settings_screen()
+        self.assertEqual(self.game.state, "PAUSED")
+
+        # Botão 1 (índice 0): Continuar retoma para PLAYING
+        self.game._execute_pause_modal_action(0)
+        self.assertEqual(self.game.state, "PLAYING")
+
+        # Botão 2 (índice 1): Reiniciar Fase reinicia sem exibir slides
+        self.game.pause_gameplay()
+        self.game._execute_pause_modal_action(1)
+        self.assertEqual(self.game.state, "PLAYING")
+        self.assertEqual(self.game.scoring.distance_meters, 0.0)
+
+        # Botão 4 (índice 3): Voltar ao Menu retorna ao MENU salvando progresso
+        self.game.pause_gameplay()
+        self.game._execute_pause_modal_action(3)
+        self.assertEqual(self.game.state, "MENU")

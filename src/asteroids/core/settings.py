@@ -293,3 +293,44 @@ DEBRIS_DANCE_TARGET_DODGES = 50
 DEBRIS_DANCE_MIN_ASTEROID_SPEED = 110.0     # Ignora asteroides lentos (< 110 px/s)
 DEBRIS_DANCE_PROXIMITY_MARGIN = 48.0        # Margem de quase-colisão além da soma dos raios (px)
 DEBRIS_DANCE_EXIT_HYSTERESIS = 28.0         # Margem extra de afastamento para concluir a passagem
+
+# =====================================================================
+# PERSONALIZAÇÃO DE CORES DA NAVE (5 OPÇÕES OFICIAIS)
+# =====================================================================
+
+DEFAULT_SHIP_COLOR_KEY = "Nave.png"
+
+SHIP_COLOR_OPTIONS = [
+    {
+        "key": "Nave.png",
+        "name": "Laranja Padrão",
+        "filename": "Nave.png",
+        "preview_rgb": (255, 130, 30)
+    },
+    {
+        "key": "Nave_Vermlho.png",
+        "name": "Vermelho",
+        "filename": "Nave_Vermlho.png",
+        "preview_rgb": (255, 65, 65)
+    },
+    {
+        "key": "Nave_Azul.png",
+        "name": "Azul",
+        "filename": "Nave_Azul.png",
+        "preview_rgb": (60, 150, 255)
+    },
+    {
+        "key": "Nave_Verde.png",
+        "name": "Verde",
+        "filename": "Nave_Verde.png",
+        "preview_rgb": (50, 225, 110)
+    },
+    {
+        "key": "Nave_Roxo.png",
+        "name": "Roxo",
+        "filename": "Nave_Roxo.png",
+        "preview_rgb": (185, 80, 255)
+    }
+]
+
+VALID_SHIP_COLOR_KEYS = {opt["key"] for opt in SHIP_COLOR_OPTIONS}

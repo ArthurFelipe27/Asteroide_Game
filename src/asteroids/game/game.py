@@ -164,7 +164,7 @@ class AsteroidsGame:
         self.shop_cursor_index: int = 0
         self.ranking_only_active_save: bool = False
 
-        # Estados da nova seção "Fragmentos & Conquistas"
+        # Estados da seção "Fragmentos & Conquistas"
         self.collection_tab: int = 0  # 0 = Conquistas, 1 = Fragmentos
         self.collection_cursor_index: int = 0
         self.reading_fragment: Optional[Dict[str, Any]] = None
@@ -209,6 +209,10 @@ class AsteroidsGame:
         if not self.save_manager.has_any_save():
             self._open_create_save_screen(1)
         else:
+            if self.save_manager.has_active_save():
+                save_id = int(self.save_manager.active_profile["id"])
+                self.achievement_system.sync_save_state(save_id)
+                self.save_manager.refresh_active_profile()
             self._activate_lobby_music_if_needed()
 
     # =========================================================================
@@ -276,6 +280,11 @@ class AsteroidsGame:
         self.in_campaign_session = False
         self.shop_opened_from_session = False
         self.reading_fragment = None
+        if self.save_manager.has_active_save():
+            save_id = int(self.save_manager.active_profile["id"])
+            unlocked_sync = self.achievement_system.sync_save_state(save_id)
+            self.save_manager.refresh_active_profile()
+            self._notify_unlocked_achievements(unlocked_sync)
         self.state = "MENU"
         menu_items = self.get_main_menu_items()
         self.menu_index = max(0, min(self.menu_index, len(menu_items) - 1))
@@ -309,7 +318,11 @@ class AsteroidsGame:
             self.state = "SAVE_SLOTS"
             return
 
+        save_id = int(self.save_manager.active_profile["id"])
+        unlocked_sync = self.achievement_system.sync_save_state(save_id)
         self.save_manager.refresh_active_profile()
+        self._notify_unlocked_achievements(unlocked_sync)
+
         self.collection_tab = 0
         self.collection_cursor_index = 0
         self.reading_fragment = None
@@ -389,7 +402,12 @@ class AsteroidsGame:
         save_id = int(self.save_manager.active_profile["id"])
         self.db.mark_phase_started(save_id, self.current_phase_id)
 
+        self.achievement_system.reset_session_trackers()
+        unlocked_sync = self.achievement_system.sync_save_state(save_id)
+
         profile = self.save_manager.refresh_active_profile()
+        self._notify_unlocked_achievements(unlocked_sync)
+
         unlocked = profile.get("upgrades", []) if profile else []
         extra_life_units = int(profile.get("extra_life", 0)) if profile else 0
 
@@ -444,7 +462,9 @@ class AsteroidsGame:
         if pending > 0:
             save_id = int(self.save_manager.active_profile["id"])
             self.db.add_coins(save_id, pending)
+            unlocked_achs = self.achievement_system.check_coin_balance_achievements(save_id)
             self.save_manager.refresh_active_profile()
+            self._notify_unlocked_achievements(unlocked_achs)
 
     def _spawn_explosion(
         self, pos: pygame.Vector2, count: int, colors: list, speed: float = 240.0
@@ -459,10 +479,18 @@ class AsteroidsGame:
         else:
             self.top_scores_cache = self.db.get_top_scores(10, save_id=None)
 
-    def _destroy_asteroid_entity(self, ast: Asteroid) -> bool:
-        if getattr(ast, "is_destroyed", False) or getattr(ast, "dissolving", False):
+    def _destroy_asteroid_entity(
+        self, ast: Asteroid, by_player_weapon: bool = False
+    ) -> bool:
+        ast_id = id(ast)
+        if (
+            ast_id in self._destroyed_asteroid_ids
+            or getattr(ast, "is_destroyed", False)
+            or getattr(ast, "dissolving", False)
+        ):
             return False
 
+        self._destroyed_asteroid_ids.add(ast_id)
         ast.is_destroyed = True
         ast.kill()
         self.scoring.register_asteroid_destruction(ast.category)
@@ -470,12 +498,35 @@ class AsteroidsGame:
 
         for frag in ast.split():
             self.asteroids_group.add(frag)
+
+        if by_player_weapon and self.save_manager.has_active_save():
+            save_id = int(self.save_manager.active_profile["id"])
+            unlocked_achs = self.achievement_system.on_asteroid_destroyed_by_weapon(
+                save_id, count=1
+            )
+            total_now = (
+                int(self.save_manager.active_profile["coins"]) + self.scoring.session_coins
+            )
+            unlocked_achs.extend(
+                self.achievement_system.check_coin_balance_achievements(
+                    save_id, current_balance=total_now
+                )
+            )
+            self.save_manager.refresh_active_profile()
+            self._notify_unlocked_achievements(unlocked_achs)
+
         return True
 
-    def _destroy_ufo_entity_by_player(self, ufo: UFO) -> bool:
+    def _destroy_ufo_entity_by_player(
+        self,
+        ufo: UFO,
+        by_shield_ram: bool = False,
+        player_survived: bool = True
+    ) -> bool:
         """
-        Processa a destruição válida de um OVNI pirata pelos projéteis da nave,
-        persistindo imediatamente no save ativo e avaliando conquistas ('Primeiro Sangue' e 'John Wick?').
+        Processa a destruição válida de um OVNI pirata pelo jogador (projéteis ou
+        colisão com escudo ativo), persistindo imediatamente no save ativo e
+        avaliando conquistas ('Detetive de OVNIs', 'John Wick?', 'Reflexo Quântico' e 'Perigo Duplo').
         """
         ufo_id = id(ufo)
         if ufo_id in self._destroyed_ufo_ids:
@@ -492,7 +543,20 @@ class AsteroidsGame:
 
         if self.save_manager.has_active_save():
             save_id = int(self.save_manager.active_profile["id"])
-            unlocked_achs = self.achievement_system.on_ufo_destroyed(save_id, count=1)
+            unlocked_achs = self.achievement_system.on_ufo_destroyed(
+                save_id,
+                count=1,
+                by_shield_ram=by_shield_ram,
+                player_survived=player_survived
+            )
+            total_now = (
+                int(self.save_manager.active_profile["coins"]) + self.scoring.session_coins
+            )
+            unlocked_achs.extend(
+                self.achievement_system.check_coin_balance_achievements(
+                    save_id, current_balance=total_now
+                )
+            )
             self.save_manager.refresh_active_profile()
             self._notify_unlocked_achievements(unlocked_achs)
 
@@ -501,6 +565,7 @@ class AsteroidsGame:
     def _fire_player_weapon(self) -> None:
         projectiles = self.player.try_shoot()
         if projectiles:
+            self.achievement_system.on_primary_weapon_fired(projectiles)
             for p in projectiles:
                 self.projectiles_group.add(p)
             self.sfx.play_laser()
@@ -538,7 +603,7 @@ class AsteroidsGame:
 
         destroyed_count = 0
         for hit_ast in outcome["hit_asteroids"]:
-            if self._destroy_asteroid_entity(hit_ast):
+            if self._destroy_asteroid_entity(hit_ast, by_player_weapon=True):
                 destroyed_count += 1
 
         if destroyed_count > 0:
@@ -546,6 +611,7 @@ class AsteroidsGame:
 
         if outcome["boss_hit"] and self.boss is not None:
             dmg = outcome["boss_damage_dealt"]
+            self.achievement_system.on_boss_damaged("sonic", dmg)
             self.sfx.play_explosion()
             self._spawn_explosion(
                 self.boss.pos, 32, [COLOR_CYAN, COLOR_PURPLE, COLOR_ORANGE, COLOR_WHITE], 310.0
@@ -619,8 +685,6 @@ class AsteroidsGame:
         elif event.key == pygame.K_RETURN:
             action_key, _ = menu_items[self.menu_index]
             if action_key in ("play", "continue_save"):
-                # Sempre que iniciar pelo lobby (Jogar ou Continuar Save), segue o fluxo
-                # da campanha (Seleção de Fase -> Slides Introdutórios -> Partida)
                 self.open_phase_select_screen()
             elif action_key == "select_save":
                 self.confirm_delete_slot = None
@@ -653,7 +717,6 @@ class AsteroidsGame:
             self.return_to_lobby()
             return
 
-        # Se estiver com o modal de leitura de um fragmento aberto
         if self.reading_fragment is not None:
             if event.key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_BACKSPACE, pygame.K_SPACE):
                 self.reading_fragment = None
@@ -771,6 +834,7 @@ class AsteroidsGame:
                 self._open_create_save_screen(slot_num)
             else:
                 self.save_manager.select_slot(slot_num)
+                self.achievement_system.reset_session_trackers()
                 self.reading_fragment = None
                 self.ui.notify(
                     f"Save {slot_num} ({current_slot_data['player_name']}) selecionado!",
@@ -780,6 +844,7 @@ class AsteroidsGame:
         elif event.key == pygame.K_j:
             if current_slot_data is not None:
                 self.save_manager.select_slot(slot_num)
+                self.achievement_system.reset_session_trackers()
                 self.open_phase_select_screen()
             else:
                 self._open_create_save_screen(slot_num)
@@ -791,6 +856,7 @@ class AsteroidsGame:
         elif event.key == pygame.K_l:
             if current_slot_data is not None:
                 self.save_manager.select_slot(slot_num)
+                self.achievement_system.reset_session_trackers()
                 self.shop_opened_from_session = False
                 self.previous_menu_state = "SAVE_SLOTS"
                 self.state = "SHOP"
@@ -808,6 +874,7 @@ class AsteroidsGame:
             )
             self.ui.notify(msg, COLOR_GREEN if ok else COLOR_RED)
             if ok:
+                self.achievement_system.reset_session_trackers()
                 self.return_to_lobby()
         else:
             if len(self.typed_profile_name) < 16 and event.unicode.isprintable():
@@ -832,14 +899,15 @@ class AsteroidsGame:
             if ok:
                 self.sfx.play_powerup()
                 self.ui.notify(msg, COLOR_GREEN)
+                unlocked_achs = self.achievement_system.check_shop_achievements(save_id)
+                self.save_manager.refresh_active_profile()
+                self._notify_unlocked_achievements(unlocked_achs)
             else:
                 self.ui.notify(msg, COLOR_RED)
         elif event.key == pygame.K_r and self.shop_opened_from_session:
-            # Situação A: retorna da loja direto para a partida sem rever slides
             self.resume_match_from_session_shop()
         elif event.key in (pygame.K_ESCAPE, pygame.K_m):
             if self.shop_opened_from_session:
-                # Situação A: retorna à tela de fim de jogo da sessão atual sem apagar contexto
                 self.state = "GAME_OVER"
             else:
                 self.return_to_lobby()
@@ -867,17 +935,14 @@ class AsteroidsGame:
 
     def _handle_game_over_events(self, event: pygame.event.Event) -> None:
         if event.key in (pygame.K_RETURN, pygame.K_r):
-            # Continua na mesma sessão de fase: reinicia a partida sem rever slides
             self.start_new_game()
         elif event.key == pygame.K_l:
-            # Situação A: abre a loja mantendo o contexto da sessão atual
             self.open_shop_from_session()
         elif event.key == pygame.K_h:
             self._refresh_ranking_cache()
             self.state = "HIGH_SCORES"
             self._activate_lobby_music_if_needed()
         elif event.key == pygame.K_m:
-            # Situação B: encerra a sessão e volta ao menu principal
             self.return_to_lobby()
         elif event.key == pygame.K_ESCAPE:
             self.quit_game()
@@ -896,6 +961,7 @@ class AsteroidsGame:
     def _start_boss_encounter(self) -> None:
         self.boss_encounter_triggered = True
         self.boss_fight_hull_damaged = False
+        self.achievement_system.on_boss_encounter_started("phase_1_asteroid_boss")
         self.sfx.play_boss_alert()
 
         self.projectiles_group.empty()
@@ -931,11 +997,22 @@ class AsteroidsGame:
                 coin_amount=BOSS_REWARD_COINS
             )
 
-            # Avalia 'Esquiva Mestra' e concede o fragmento de recompensa do Boss
+            # Avalia 'Geologia Reversa', 'Ás da Retaguarda', 'Apelão!', 'Bolsos Cheios de Sucata'
+            # e concede o fragmento de recompensa do Boss (#4)
             if save_id is not None:
-                frag_def, unlocked_achs = self.achievement_system.on_prologue_boss_defeated(
+                frag_def, unlocked_achs = self.achievement_system.on_boss_defeated(
                     save_id=save_id,
+                    boss_id="phase_1_asteroid_boss",
                     hull_damage_taken=self.boss_fight_hull_damaged
+                )
+                self.save_manager.refresh_active_profile()
+                total_now = (
+                    int(self.save_manager.active_profile["coins"]) + self.scoring.session_coins
+                )
+                unlocked_achs.extend(
+                    self.achievement_system.check_coin_balance_achievements(
+                        save_id, current_balance=total_now
+                    )
                 )
                 self.save_manager.refresh_active_profile()
                 self._notify_unlocked_fragment(frag_def, is_reward=True)
@@ -952,8 +1029,8 @@ class AsteroidsGame:
         """
         Acionado quando a sequência oficial de vitória termina:
         - Registra conclusão da fase no save ativo
-        - Desbloqueia a conquista 'O Último Guerreiro'
-        - Concede o fragmento narrativo de conclusão do Prólogo
+        - Desbloqueia a conquista 'Batismo de Fogo' (para phase_1)
+        - Concede o fragmento narrativo #5 de conclusão da Fase 1
         """
         if self.save_manager.has_active_save():
             save_id = int(self.save_manager.active_profile["id"])
@@ -993,6 +1070,7 @@ class AsteroidsGame:
 
             if self.boss is not None and self.boss_intro.update(dt, self.asteroids_group, self.boss):
                 self.boss_fight_hull_damaged = False
+                self.achievement_system.on_boss_encounter_started("phase_1_asteroid_boss")
                 self.ui.notify("ASTEROID BOSS ENTROU EM COMBATE!", COLOR_RED, 3.0)
                 self.state = "BOSS_FIGHT"
             return
@@ -1116,6 +1194,30 @@ class AsteroidsGame:
             if self.victory_seq.update(dt):
                 self._complete_current_phase_after_victory_sequence()
 
+        # Atualização em tempo real dos rastreadores de combate (Na Mosca, Reflexo Quântico,
+        # Dança dos Escombros e Bolsos Cheios de Sucata) após resolver colisões do frame
+        if self.save_manager.has_active_save() and self.state in ("PLAYING", "BOSS_FIGHT"):
+            save_id = int(self.save_manager.active_profile["id"])
+            rt_achs = self.achievement_system.update_realtime_combat_checks(
+                dt=dt,
+                save_id=save_id,
+                player_pos=self.player.pos,
+                player_radius=float(self.player.radius),
+                player_alive=self.player.alive_status,
+                asteroids_group=self.asteroids_group,
+                projectiles_group=self.projectiles_group
+            )
+            effective_coins = (
+                int(self.save_manager.active_profile["coins"]) + self.scoring.session_coins
+            )
+            coin_achs = self.achievement_system.check_coin_balance_achievements(
+                save_id, current_balance=effective_coins
+            )
+            combined_achs = rt_achs + coin_achs
+            if combined_achs:
+                self.save_manager.refresh_active_profile()
+                self._notify_unlocked_achievements(combined_achs)
+
     def _check_collectibles_only(self) -> None:
         if not self.player.alive_status:
             return
@@ -1135,6 +1237,18 @@ class AsteroidsGame:
                         coin_item.pos, 12, [COLOR_GOLD, COLOR_YELLOW, COLOR_WHITE], 150.0
                     )
                     self.ui.notify(f"+{added} moeda", COLOR_GOLD, 1.8)
+                    if self.save_manager.has_active_save():
+                        save_id = int(self.save_manager.active_profile["id"])
+                        total_now = (
+                            int(self.save_manager.active_profile["coins"])
+                            + self.scoring.session_coins
+                        )
+                        coin_achs = self.achievement_system.check_coin_balance_achievements(
+                            save_id, current_balance=total_now
+                        )
+                        if coin_achs:
+                            self.save_manager.refresh_active_profile()
+                            self._notify_unlocked_achievements(coin_achs)
 
         # 2. Fragmentos Narrativos Físicos
         for frag_item in list(self.fragments_group):
@@ -1209,10 +1323,10 @@ class AsteroidsGame:
 
     def _handle_hostile_hit_on_player(self, reason_label: str) -> None:
         """
-        Ordem de proteção da nave e monitoramento para a conquista 'Esquiva Mestra':
-        - Se o ESCUDO absorver integralmente o ataque, a integridade da nave NÃO foi
+        Ordem de proteção da nave e monitoramento para a conquista 'Ás da Retaguarda':
+        - Se o ESCUDO absorver integralmente o ataque, a fuselagem da nave NÃO foi
           atingida (boss_fight_hull_damaged permanece False).
-        - Se não houver escudo e a nave sofrer dano real na integridade (consumindo Vida Extra
+        - Se não houver escudo e a nave sofrer dano real na fuselagem (consumindo Vida Extra
           ou encerrando a partida), marca boss_fight_hull_damaged = True.
         """
         if self.player.extra_life.is_invulnerable:
@@ -1231,9 +1345,10 @@ class AsteroidsGame:
             )
             return
 
-        # Não havia escudo disponível -> a integridade real do casco sofreu dano!
+        # Não havia escudo disponível -> a integridade real da fuselagem sofreu dano!
         if self.state == "BOSS_FIGHT":
             self.boss_fight_hull_damaged = True
+            self.achievement_system.on_player_hull_damaged_in_boss_fight()
 
         save_id = (
             int(self.save_manager.active_profile["id"])
@@ -1253,6 +1368,12 @@ class AsteroidsGame:
         self._trigger_game_over()
 
     def _check_collisions(self) -> None:
+        save_id = (
+            int(self.save_manager.active_profile["id"])
+            if self.save_manager.has_active_save()
+            else None
+        )
+
         for proj in list(self.projectiles_group):
             if proj.has_hit:
                 continue
@@ -1274,8 +1395,14 @@ class AsteroidsGame:
                     proj.kill()
                     if DEBUG_COLLISIONS:
                         print(f"[CCD] Projétil atingiu asteroide {ast.category}!")
-                    if self._destroy_asteroid_entity(ast):
+                    hit_achs = self.achievement_system.on_player_projectile_hit_target(
+                        save_id, proj
+                    )
+                    if self._destroy_asteroid_entity(ast, by_player_weapon=True):
                         self.sfx.play_explosion()
+                    if hit_achs:
+                        self.save_manager.refresh_active_profile()
+                        self._notify_unlocked_achievements(hit_achs)
                     break
 
         for proj in list(self.projectiles_group):
@@ -1285,7 +1412,13 @@ class AsteroidsGame:
                 if proj.pos.distance_to(ufo.pos) <= proj.radius + ufo.radius:
                     proj.has_hit = True
                     proj.kill()
+                    hit_achs = self.achievement_system.on_player_projectile_hit_target(
+                        save_id, proj
+                    )
                     self._destroy_ufo_entity_by_player(ufo)
+                    if hit_achs:
+                        self.save_manager.refresh_active_profile()
+                        self._notify_unlocked_achievements(hit_achs)
                     break
 
         if self.state == "BOSS_FIGHT" and self.boss is not None and not self.boss.defeated:
@@ -1295,10 +1428,17 @@ class AsteroidsGame:
                 if proj.pos.distance_to(self.boss.pos) <= proj.radius + self.boss.radius:
                     proj.has_hit = True
                     proj.kill()
+                    hit_achs = self.achievement_system.on_player_projectile_hit_target(
+                        save_id, proj
+                    )
                     if self.boss.take_projectile_damage(proj):
+                        self.achievement_system.on_boss_damaged("projectile", 10)
                         self._spawn_explosion(
                             proj.pos, 8, [COLOR_ORANGE, COLOR_YELLOW, COLOR_WHITE], 170.0
                         )
+                    if hit_achs:
+                        self.save_manager.refresh_active_profile()
+                        self._notify_unlocked_achievements(hit_achs)
 
         if not self.player.alive_status:
             return
@@ -1342,8 +1482,19 @@ class AsteroidsGame:
 
         for ufo in list(self.ufos_group):
             if self.player.pos.distance_to(ufo.pos) <= (self.player.radius + ufo.radius) * 0.85:
-                ufo.kill()
+                had_active_shield = (
+                    self.player.shield.charges > 0
+                    and not self.player.extra_life.is_invulnerable
+                )
                 self._handle_hostile_hit_on_player("COLISÃO COM OVNI")
+                if had_active_shield and self.player.alive_status:
+                    self._destroy_ufo_entity_by_player(
+                        ufo,
+                        by_shield_ram=True,
+                        player_survived=True
+                    )
+                else:
+                    ufo.kill()
                 if not self.player.alive_status:
                     return
                 break
@@ -1389,6 +1540,10 @@ class AsteroidsGame:
             run_id=self.current_run_id,
             total_match_coins_recorded=self.last_committed_session_coins
         )
+
+        if save_id is not None:
+            coin_achs = self.achievement_system.check_coin_balance_achievements(save_id)
+            self._notify_unlocked_achievements(coin_achs)
 
         self.save_manager.refresh_active_profile()
         if self.is_new_record:

@@ -284,3 +284,12 @@ PROLOGUE_MUSIC_FILENAME = "Gravity_of_the_Titan.mp3"
 LOBBY_MUSIC_TITLE = "WAITING FOR THE BURN"
 LOBBY_MUSIC_AUTHOR = "Tutu"
 MUSIC_NOTIFICATION_DURATION = 4.0   # Segundos de exibição do modal de créditos
+
+# =====================================================================
+# PARÂMETROS CENTRALIZADOS DE CONQUISTAS (DANÇA DOS ESCOMBROS E LIMITES)
+# =====================================================================
+
+DEBRIS_DANCE_TARGET_DODGES = 50
+DEBRIS_DANCE_MIN_ASTEROID_SPEED = 110.0     # Ignora asteroides lentos (< 110 px/s)
+DEBRIS_DANCE_PROXIMITY_MARGIN = 48.0        # Margem de quase-colisão além da soma dos raios (px)
+DEBRIS_DANCE_EXIT_HYSTERESIS = 28.0         # Margem extra de afastamento para concluir a passagem

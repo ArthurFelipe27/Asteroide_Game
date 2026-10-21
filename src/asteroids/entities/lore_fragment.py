@@ -1,7 +1,7 @@
 """
 Módulo de Fragmentos Narrativos Colecionáveis (lore_fragment.py).
 Contém:
-- Catálogo oficial de fragmentos do Setor Órion (Fase 1 - Prólogo)
+- Catálogo oficial de fragmentos do Setor Órion (Fase 1 - O Cerco de Pedra)
 - Entidade física LoreFragmentItem em pixel art para coleta no espaço
 - LoreFragmentSpawner que gera apenas fragmentos ainda não coletados no save ativo
 """
@@ -36,95 +36,86 @@ class LoreFragmentDefinition:
     narrative_text: str
 
 
-# Catálogo oficial de fragmentos narrativos do Setor Órion (Prólogo)
+# Catálogo oficial de fragmentos narrativos do Setor Órion (Fase 1 — O Cerco de Pedra)
 ORION_SECTOR_FRAGMENTS: List[LoreFragmentDefinition] = [
     LoreFragmentDefinition(
         key="orion_frag_1_earth_echo",
         order=1,
-        title="Diário de Bordo #01: O Último Crepúsculo da Terra",
+        title="Relatório da Terra (Ano 2180)",
         phase_id="phase_1",
         sector="Setor Órion",
         category="Arquivos da Frota",
         obtain_method="space_pickup",
         unlock_condition="Encontrado flutuando entre os destroços do Setor Órion.",
         narrative_text=(
-            "Registro do Comandante Vance, 14 de Novembro de 2184: Quando as comportas "
-            "orbitais de Ganimedes se fecharam pela última vez, olhamos pelos sensores "
-            "traseiros e vimos apenas uma esfera cinzenta sufocada por tempestades de "
-            "sílica. A Frota de Colonização partiu com doze naves-arca e trezentos mil "
-            "colonos em estase. Não existe planeta de retorno. Echo-7 não é apenas uma "
-            "missão científica; é o último batimento cardíaco da nossa espécie."
+            "As leituras atmosféricas em Genebra e Tóquio atingiram níveis terminais. "
+            "A guerra pelo lítio e pelos últimos poços d'água selou nosso destino. "
+            "O projeto das Arcas não é mais uma alternativa civil; tornou-se o plano "
+            "de evacuação forçada de nossa espécie."
         )
     ),
     LoreFragmentDefinition(
         key="orion_frag_2_echo7_probe",
         order=2,
-        title="Telemetria da Sonda Vanguard: Promessa de Echo-7",
+        title="A Corrida do Neocromo",
         phase_id="phase_1",
         sector="Setor Órion",
         category="Cartografia Estelar",
         obtain_method="space_pickup",
         unlock_condition="Encontrado flutuando entre os destroços do Setor Órion.",
         narrative_text=(
-            "Relatório Astrobiológico Confidencial — Sonda Vanguard-IX: O exoplaneta "
-            "Echo-7 apresenta gravidade superficial de 0,99g, pressão atmosférica de "
-            "1,02 atm com 21% de oxigênio estável e oceanos temperados ricos em "
-            "fitoplâncton compatível. Contudo, as transmissões da sonda cessaram abruptamente "
-            "quando seus sensores detectaram assinaturas de rádio criptografadas vindas do "
-            "Cinturão de Órion, exatamente na rota obrigatória de desaceleração da frota."
+            "O Neocromo alterou todas as leis da propulsão subluz. Sem sua densidade "
+            "atômica, nenhuma nave humana suportaria cruzar o vácuo até Echo-7. "
+            "As minas marcianas em Valles Marineris foram esvaziadas até a última grama. "
+            "O que resta no universo está agora trancado dentro dos núcleos das três Arcas."
         )
     ),
     LoreFragmentDefinition(
         key="orion_frag_3_cryocenter_sos",
         order=3,
-        title="Caixa-Preta da Arca Deméter: O Saque aos Criocentros",
+        title="Sinal de Emergência: Arca Pandora",
         phase_id="phase_1",
         sector="Setor Órion",
         category="Registros de Emergência",
         obtain_method="space_pickup",
         unlock_condition="Encontrado flutuando entre os destroços do Setor Órion.",
         narrative_text=(
-            "Transmissão de Socorro — Oficial Médica Dra. Helena Sato: 'Eles não querem "
-            "apenas o deutério dos nossos reatores! As naves-disco perfuraram o casco da "
-            "Arca Deméter e estão rebocando os módulos de criogenia inteiros. Os piratas "
-            "cibernéticos usam implantes neurais que exigem bio-processadores humanos e "
-            "células-tronco preservadas. Se a escolta da retaguarda sobreviveu, não deixem "
-            "que levem os dormitórios para fora do cinturão!'"
+            "[Gravação Corrompida]... Fomos atingidos na casa de máquinas! Eles sabiam "
+            "onde atirar! Naves discoides sem identificação... eles não querem passageiros, "
+            "estão cortando os reatores para arrancar as barras de Neocromo! "
+            "A fuselagem está cedend—"
         )
     ),
     LoreFragmentDefinition(
         key="orion_frag_4_boss_core",
         order=4,
-        title="Esquemático Pirata: A Fortaleza-Asteroide Camuflada",
+        title="Alerta Tático do Esquadrão Retaguarda",
         phase_id="phase_1",
         sector="Setor Órion",
         category="Inteligência Inimiga",
         obtain_method="reward_event",
-        unlock_condition="Recompensa por derrotar o Asteroid Boss do Prólogo.",
+        unlock_condition="Recompensa por derrotar o Asteroid Boss de O Cerco de Pedra.",
         narrative_text=(
-            "Núcleo de Dados Extraído do Líder Pirata: O colossal 'Asteroid Boss' nunca "
-            "foi um meteoro natural. Trata-se de um planetoide de ferro-níquel escavado "
-            "pelo cartel cibernético Korsar, equipado com fornalhas de plasma carmesim e "
-            "catapultas magnéticas que disparam escória vulcânica. Ele servia como âncora "
-            "gravitacional para emboscar comboios inteiros enquanto os OVNIs recolhiam a "
-            "sucata das escoltas destruídas."
+            "Atenção a todos os caças! Aquele asteroide vermelho classe C não é uma "
+            "formação rochosa! As assinaturas térmicas revelam geradores de pulso sob a "
+            "crosta de ferro! Eles soldaram canhões de plasma em uma rocha de meio "
+            "quilômetro! Dispersem, disper—"
         )
     ),
     LoreFragmentDefinition(
         key="orion_frag_5_prologue_victory",
         order=5,
-        title="Transmissão Interceptada: A Brecha no Cerco de Órion",
+        title="Registro Pessoal: Piloto Tadano Silva",
         phase_id="phase_1",
         sector="Setor Órion",
         category="Comando da Escolta",
         obtain_method="reward_event",
-        unlock_condition="Recompensa por completar a fase Prólogo.",
+        unlock_condition="Recompensa por completar a fase O Cerco de Pedra.",
         narrative_text=(
-            "Comunicado Criptografado da Retaguarda: Com a destruição da Fortaleza-Asteroide "
-            "e a dispersão das patrulhas de OVNIs no setor externo, o bloqueio pirata sobre "
-            "o Cinturão de Órion foi rompido. Os sensores de longo alcance captam os "
-            "sinalizadores das arcas sobreviventes reagrupando-se além da nebulosa. "
-            "Seu caça de escolta provou que a Frota de Colonização ainda tem dentes."
+            "Perdi o contato com meus alas. A Santa Maria sumiu dos monitores e a "
+            "Yggdrasil está em chamas logo à frente. Meus propulsores estão operando "
+            "no limite de calor. Se eu hesitar por um segundo, a humanidade acaba aqui "
+            "neste anel de pedras."
         )
     )
 ]

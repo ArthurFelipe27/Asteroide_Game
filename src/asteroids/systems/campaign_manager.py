@@ -1,7 +1,7 @@
 """
 Módulo de gerenciamento de fases da campanha (campaign_manager.py).
 Define a estrutura de dados expansível para fases e slides narrativos,
-registrando oficialmente a Fase 1 (PRÓLOGO).
+registrando oficialmente a Fase 1 (O Cerco de Pedra).
 """
 
 from dataclasses import dataclass
@@ -31,8 +31,8 @@ class CampaignPhase:
 CAMPAIGN_PHASES_DATA: List[CampaignPhase] = [
     CampaignPhase(
         phase_id="phase_1",
-        title="PRÓLOGO",
-        subtitle="Frota de Colonização — Cinturão de Órion (Ano 2184)",
+        title="O Cerco de Pedra",
+        subtitle="Frota de Colonização — Cinturão de Asteroides",
         cover_image_path="assets/sprites/campaign/phase_1/Fase-1.jpg",
         available=True,
         slides=[
@@ -40,59 +40,69 @@ CAMPAIGN_PHASES_DATA: List[CampaignPhase] = [
                 index=1,
                 image_path="assets/sprites/campaign/phase_1/Slide-1_Fase-1.jpg",
                 text=(
-                    "Ano 2184. A Terra não passa de um eco cinzento, esgotada após "
-                    "décadas de colapso total. A única esperança da humanidade restou "
-                    "na Frota de Colonização"
+                    "O avanço da exploração espacial não foi suficiente para salvar a "
+                    "humanidade de si mesma. O esgotamento predatório de recursos culminou "
+                    "em uma guerra nuclear devastadora, transformando a Terra em uma "
+                    "carcaça radioativa estéril."
                 )
             ),
             StorySlide(
                 index=2,
                 image_path="assets/sprites/campaign/phase_1/Slide-2_Fase-1.jpg",
                 text=(
-                    "Um comboio massivo transportando os últimos sobreviventes rumo "
-                    "ao Echo-7, um novo mundo fértil com gravidade e atmosfera "
-                    "idênticas às da antiga Terra."
+                    "Das cinzas do velho mundo, as nações sobreviventes forjaram a Frota "
+                    "de Colonização. O destino: Echo-7, um exoplaneta habitável e intocado, "
+                    "porém localizado nos confins do espaço profundo."
                 )
             ),
             StorySlide(
                 index=3,
                 image_path="assets/sprites/campaign/phase_1/Slide-3_Fase-1.jpg",
-                text="Mas a liberdade tem um preço alto no espaço profundo."
+                text=(
+                    "Para cruzar essa distância colossal, a engenharia humana deu vida a "
+                    "três supernaves colossais — as Arcas: Santa Maria, Pandora e Yggdrasil. "
+                    "Todas impulsionadas e blindadas por Neocromo, um metal denso e prateado "
+                    "extraído até a última gota das profundezas de Marte."
+                )
             ),
             StorySlide(
                 index=4,
                 image_path="assets/sprites/campaign/phase_1/Slide-4_Fase-1.jpg",
                 text=(
-                    "Na altura do Cinturão de Órion, a frota foi cercada. O que "
-                    "parecia ser apenas uma colisão natural com rochas espaciais era, "
-                    "na verdade, uma emboscada tramada por piratas cibernéticos."
+                    "O trajeto obrigatório exigia cruzar o denso Cinturão de Asteroides, "
+                    "entre as órbitas de Marte e Júpiter. Um território caótico de silêncio "
+                    "e rochas milenares... e o esconderijo ideal para abutres espaciais."
                 )
             ),
             StorySlide(
                 index=5,
                 image_path="assets/sprites/campaign/phase_1/Slide-5_Fase-1.jpg",
                 text=(
-                    "Usando cascos de asteroides gigantes como camuflagem para "
-                    "esconder seus armamentos e naves (os OVNIs), eles destruíram o "
-                    "comboio principal para saquear os recursos e os criocentros."
+                    "Sabendo que as Arcas carregavam as últimas reservas de Neocromo da "
+                    "humanidade, clãs de Piratas Cibernéticos montaram uma emboscada "
+                    "silenciosa, infiltrando-se camuflados entre as rochas do cinturão."
                 )
             ),
             StorySlide(
                 index=6,
                 image_path="assets/sprites/campaign/phase_1/Slide-6_Fase-1.jpg",
                 text=(
-                    "Você estava na escolta da retaguarda. Sua nave foi danificada, "
-                    "seus aliados estão em menor número, e os piratas controlam o setor."
+                    "O massacre foi fulminante. A Santa Maria e a Pandora foram partidas "
+                    "ao meio e abatidas no vácuo. A capitânia Yggdrasil sofreu danos "
+                    "catastróficos em seus escudos e propulsores. Na retaguarda, o esquadrão "
+                    "de escolta humana foi quase inteiramente obliterado pelo fogo pesado de "
+                    "uma monstruosa nave-capitânia pirata, disfarçada sob a casca de um "
+                    "asteroide escarlate."
                 )
             ),
             StorySlide(
                 index=7,
                 image_path="assets/sprites/campaign/phase_1/Slide-7_Fase-1.jpg",
                 text=(
-                    "Recupere sucata, atualize seus sistemas na rede clandestina, "
-                    "destrua as patrulhas inimigas e faça picadinho do líder deles "
-                    "antes que fechem o cerco sobre a Frota de Colonização. Sua "
-                    "missão de sobrevivência começa agora."
+                    "Um único piloto conseguiu manobrar através da tempestade de fogo e "
+                    "estilhaços: Tadano Silva. Sozinho nos controles de sua nave de assalto, "
+                    "sua missão não é mais apenas sobreviver — é aniquilar a fortaleza "
+                    "escarlate e impedir a aniquilação da última esperança da Terra."
                 )
             )
         ]

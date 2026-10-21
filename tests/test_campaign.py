@@ -1,5 +1,5 @@
 """
-Suite de testes automatizados para a Campanha por Fases (Prólogo)
+Suite de testes automatizados para a Campanha por Fases (O Cerco de Pedra)
 e Introdução Narrativa de 7 Slides (Seção 11).
 """
 
@@ -25,17 +25,17 @@ class TestCampaignPrologueAndStoryIntro(unittest.TestCase):
         phases = self.campaign.get_available_phases()
         self.assertGreaterEqual(len(phases), 1)
 
-        prologue = self.campaign.get_phase_by_id("phase_1")
-        self.assertIsNotNone(prologue)
-        self.assertEqual(prologue.title, "PRÓLOGO")
+        phase_1 = self.campaign.get_phase_by_id("phase_1")
+        self.assertIsNotNone(phase_1)
+        self.assertEqual(phase_1.title, "O Cerco de Pedra")
         self.assertEqual(
-            prologue.cover_image_path,
+            phase_1.cover_image_path,
             "assets/sprites/campaign/phase_1/Fase-1.jpg"
         )
-        self.assertEqual(len(prologue.slides), 7)
+        self.assertEqual(len(phase_1.slides), 7)
 
         for idx in range(1, 8):
-            slide = prologue.slides[idx - 1]
+            slide = phase_1.slides[idx - 1]
             self.assertEqual(slide.index, idx)
             self.assertEqual(
                 slide.image_path,
@@ -43,22 +43,22 @@ class TestCampaignPrologueAndStoryIntro(unittest.TestCase):
             )
 
     def test_all_seven_slide_texts_preserved_verbatim(self) -> None:
-        prologue = self.campaign.get_phase_by_id("phase_1")
+        phase_1 = self.campaign.get_phase_by_id("phase_1")
         expected_texts = [
-            "Ano 2184. A Terra não passa de um eco cinzento, esgotada após décadas de colapso total. A única esperança da humanidade restou na Frota de Colonização",
-            "Um comboio massivo transportando os últimos sobreviventes rumo ao Echo-7, um novo mundo fértil com gravidade e atmosfera idênticas às da antiga Terra.",
-            "Mas a liberdade tem um preço alto no espaço profundo.",
-            "Na altura do Cinturão de Órion, a frota foi cercada. O que parecia ser apenas uma colisão natural com rochas espaciais era, na verdade, uma emboscada tramada por piratas cibernéticos.",
-            "Usando cascos de asteroides gigantes como camuflagem para esconder seus armamentos e naves (os OVNIs), eles destruíram o comboio principal para saquear os recursos e os criocentros.",
-            "Você estava na escolta da retaguarda. Sua nave foi danificada, seus aliados estão em menor número, e os piratas controlam o setor.",
-            "Recupere sucata, atualize seus sistemas na rede clandestina, destrua as patrulhas inimigas e faça picadinho do líder deles antes que fechem o cerco sobre a Frota de Colonização. Sua missão de sobrevivência começa agora."
+            "O avanço da exploração espacial não foi suficiente para salvar a humanidade de si mesma. O esgotamento predatório de recursos culminou em uma guerra nuclear devastadora, transformando a Terra em uma carcaça radioativa estéril.",
+            "Das cinzas do velho mundo, as nações sobreviventes forjaram a Frota de Colonização. O destino: Echo-7, um exoplaneta habitável e intocado, porém localizado nos confins do espaço profundo.",
+            "Para cruzar essa distância colossal, a engenharia humana deu vida a três supernaves colossais — as Arcas: Santa Maria, Pandora e Yggdrasil. Todas impulsionadas e blindadas por Neocromo, um metal denso e prateado extraído até a última gota das profundezas de Marte.",
+            "O trajeto obrigatório exigia cruzar o denso Cinturão de Asteroides, entre as órbitas de Marte e Júpiter. Um território caótico de silêncio e rochas milenares... e o esconderijo ideal para abutres espaciais.",
+            "Sabendo que as Arcas carregavam as últimas reservas de Neocromo da humanidade, clãs de Piratas Cibernéticos montaram uma emboscada silenciosa, infiltrando-se camuflados entre as rochas do cinturão.",
+            "O massacre foi fulminante. A Santa Maria e a Pandora foram partidas ao meio e abatidas no vácuo. A capitânia Yggdrasil sofreu danos catastróficos em seus escudos e propulsores. Na retaguarda, o esquadrão de escolta humana foi quase inteiramente obliterado pelo fogo pesado de uma monstruosa nave-capitânia pirata, disfarçada sob a casca de um asteroide escarlate.",
+            "Um único piloto conseguiu manobrar através da tempestade de fogo e estilhaços: Tadano Silva. Sozinho nos controles de sua nave de assalto, sua missão não é mais apenas sobreviver — é aniquilar a fortaleza escarlate e impedir a aniquilação da última esperança da Terra."
         ]
         for i, expected in enumerate(expected_texts):
-            self.assertEqual(prologue.slides[i].text, expected)
+            self.assertEqual(phase_1.slides[i].text, expected)
 
     def test_story_navigation_advance_back_and_finish_on_7th_slide(self) -> None:
-        prologue = self.campaign.get_phase_by_id("phase_1")
-        self.controller.start(prologue)
+        phase_1 = self.campaign.get_phase_by_id("phase_1")
+        self.controller.start(phase_1)
 
         self.assertTrue(self.controller.active)
         self.assertEqual(self.controller.progress_label, "01/07")
@@ -87,18 +87,20 @@ class TestCampaignPrologueAndStoryIntro(unittest.TestCase):
         self.assertFalse(self.controller.active)
 
     def test_story_skip_with_esc_and_word_wrap(self) -> None:
-        prologue = self.campaign.get_phase_by_id("phase_1")
-        self.controller.start(prologue)
+        phase_1 = self.campaign.get_phase_by_id("phase_1")
+        self.controller.start(phase_1)
         self.assertTrue(self.controller.skip_to_gameplay())
         self.assertTrue(self.controller.skipped)
         self.assertTrue(self.controller.finished)
         self.assertFalse(self.controller.active)
 
-        font = pygame.font.SysFont("consolas", 19, bold=True)
-        lines = wrap_text_lines(prologue.slides[6].text, font, 700)
-        self.assertGreaterEqual(len(lines), 2)
-        for line in lines:
-            self.assertLessEqual(font.size(line)[0], 700)
+        font = pygame.font.SysFont("consolas", 18, bold=True)
+        for slide in phase_1.slides:
+            lines = wrap_text_lines(slide.text, font, 824)
+            self.assertGreaterEqual(len(lines), 2)
+            self.assertLessEqual(len(lines), 5)
+            for line in lines:
+                self.assertLessEqual(font.size(line)[0], 824)
 
     def test_full_navigation_flow_save_to_phase_select_to_story_to_gameplay(self) -> None:
         temp_dir = tempfile.TemporaryDirectory()
@@ -118,7 +120,7 @@ class TestCampaignPrologueAndStoryIntro(unittest.TestCase):
             self.assertEqual(game.state, "PHASE_SELECT")
             game.render()
 
-            # 3. Seleciona o Prólogo -> inicia a introdução narrativa
+            # 3. Seleciona O Cerco de Pedra -> inicia a introdução narrativa
             self.assertTrue(game.select_phase_and_start_intro())
             self.assertEqual(game.state, "STORY_INTRO")
 

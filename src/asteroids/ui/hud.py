@@ -210,78 +210,90 @@ class UIManager:
         surface.blit(t1_lbl, t1_lbl.get_rect(center=tab1_rect.center))
 
         # Conteúdo da Aba 0: Conquistas
+       # Conteúdo da Aba 0: Conquistas (com paginação deslizante para as 20 conquistas)
         if active_tab == 0:
-            for idx, ach in enumerate(achievements_list):
-                is_sel = idx == cursor_index
-                is_unlocked = ach["is_unlocked"]
-                card = pygame.Rect(70, 144 + idx * 104, SCREEN_WIDTH - 140, 94)
-                bg = (22, 32, 50) if is_sel else ((16, 24, 36) if is_unlocked else (12, 14, 22))
-                border = COLOR_GOLD if is_sel else (COLOR_GREEN if is_unlocked else COLOR_DARK_GRAY)
+         max_visible = 5
+         total_ach = len(achievements_list)
+         start_idx = max(0, min(cursor_index - 2, max(0, total_ach - max_visible)))
+         end_idx = min(total_ach, start_idx + max_visible)
+         visible_slice = achievements_list[start_idx:end_idx]
 
-                pygame.draw.rect(surface, bg, card, border_radius=8)
-                pygame.draw.rect(surface, border, card, width=2, border_radius=8)
+         for render_slot, ach in enumerate(visible_slice):
+             actual_idx = start_idx + render_slot
+             is_sel = actual_idx == cursor_index
+             is_unlocked = ach["is_unlocked"]
+             card = pygame.Rect(70, 144 + render_slot * 104, SCREEN_WIDTH - 140, 94)
+             bg = (22, 32, 50) if is_sel else ((16, 24, 36) if is_unlocked else (12, 14, 22))
+             border = COLOR_GOLD if is_sel else (COLOR_GREEN if is_unlocked else COLOR_DARK_GRAY)
 
-                # Ícone pixel art de Troféu (desbloqueada) ou Cadeado (bloqueada)
-                icon_rect = pygame.Rect(card.x + 16, card.y + 18, 54, 58)
-                pygame.draw.rect(
-                    surface,
-                    (32, 48, 36) if is_unlocked else (22, 24, 34),
-                    icon_rect,
-                    border_radius=6
-                )
-                pygame.draw.rect(
-                    surface,
-                    COLOR_GOLD if is_unlocked else COLOR_DARK_GRAY,
-                    icon_rect,
-                    width=2,
-                    border_radius=6
-                )
-                badge_sym = "★" if is_unlocked else "🔒"
-                sym_surf = self.font_subtitle.render(
-                    "OK" if is_unlocked else "??",
-                    True,
-                    COLOR_GOLD if is_unlocked else COLOR_GRAY
-                )
-                surface.blit(sym_surf, sym_surf.get_rect(center=icon_rect.center))
+             pygame.draw.rect(surface, bg, card, border_radius=8)
+             pygame.draw.rect(surface, border, card, width=2, border_radius=8)
 
-                name_col = COLOR_GOLD if is_unlocked else COLOR_GRAY
-                surface.blit(
-                    self.font_subtitle.render(ach["name"], True, name_col),
-                    (card.x + 84, card.y + 12)
-                )
-                surface.blit(
-                    self.font_body.render(ach["description"], True, COLOR_WHITE if is_unlocked else COLOR_GRAY),
-                    (card.x + 84, card.y + 40)
-                )
+             icon_rect = pygame.Rect(card.x + 16, card.y + 18, 54, 58)
+             pygame.draw.rect(
+                 surface,
+                 (32, 48, 36) if is_unlocked else (22, 24, 34),
+                 icon_rect,
+                 border_radius=6
+             )
+             pygame.draw.rect(
+                 surface,
+                 COLOR_GOLD if is_unlocked else COLOR_DARK_GRAY,
+                 icon_rect,
+                 width=2,
+                 border_radius=6
+             )
+             sym_surf = self.font_subtitle.render(
+                 "OK" if is_unlocked else "??",
+                 True,
+                 COLOR_GOLD if is_unlocked else COLOR_GRAY
+             )
+             surface.blit(sym_surf, sym_surf.get_rect(center=icon_rect.center))
 
-                prog_str = f"Progresso: {ach['progress_text']}"
-                surface.blit(
-                    self.font_small.render(prog_str, True, COLOR_CYAN),
-                    (card.x + 84, card.y + 66)
-                )
+             name_col = COLOR_GOLD if is_unlocked else COLOR_GRAY
+             surface.blit(
+                 self.font_subtitle.render(ach["name"], True, name_col),
+                 (card.x + 84, card.y + 10)
+             )
+             surface.blit(
+                 self.font_body.render(
+                     ach["description"], True, COLOR_WHITE if is_unlocked else COLOR_GRAY
+                 ),
+                 (card.x + 84, card.y + 38)
+             )
 
-                if is_unlocked:
-                    status_str = "[ DESBLOQUEADA ]"
-                    date_str = f"Em: {str(ach['unlocked_at'])[:16]}" if ach.get("unlocked_at") else ""
-                    st_col = COLOR_GREEN
-                else:
-                    status_str = "[ BLOQUEADA ]"
-                    date_str = ""
-                    st_col = COLOR_RED
+             cat_label = ach.get("category", "")
+             prog_str = f"Progresso: {ach['progress_text']}   |   {cat_label}"
+             surface.blit(
+                 self.font_small.render(prog_str, True, COLOR_CYAN),
+                 (card.x + 84, card.y + 66)
+             )
 
-                st_surf = self.font_hud.render(status_str, True, st_col)
-                surface.blit(st_surf, (card.right - 205, card.y + 16))
-                if date_str:
-                    surface.blit(
-                        self.font_small.render(date_str, True, COLOR_GRAY),
-                        (card.right - 205, card.y + 64)
-                    )
+             if is_unlocked:
+                 status_str = "[ DESBLOQUEADA ]"
+                 date_str = f"Em: {str(ach['unlocked_at'])[:16]}" if ach.get("unlocked_at") else ""
+                 st_col = COLOR_GREEN
+             else:
+                 status_str = "[ BLOQUEADA ]"
+                 date_str = ""
+                 st_col = COLOR_RED
 
-            footer = "[TAB / SETAS ESQ-DIR] Alternar Aba  |  [SETAS CIMA/BAIXO] Navegar  |  [ESC] Voltar ao Lobby"
-            surface.blit(
-                self.font_small.render(footer, True, COLOR_GREEN),
-                self.font_small.render(footer, True, COLOR_GREEN).get_rect(center=(SCREEN_WIDTH // 2, 708))
-            )
+             st_surf = self.font_hud.render(status_str, True, st_col)
+             surface.blit(st_surf, (card.right - 205, card.y + 14))
+             if date_str:
+                 surface.blit(
+                     self.font_small.render(date_str, True, COLOR_GRAY),
+                     (card.right - 205, card.y + 64)
+                 )
+
+         footer = (
+             f"Conquista {cursor_index + 1}/{total_ach}  |  "
+             "[TAB / SETAS ESQ-DIR] Alternar Aba  |  [SETAS CIMA/BAIXO] Navegar  |  [ESC] Voltar"
+         )
+         surface.blit(
+             self.font_small.render(footer, True, COLOR_GREEN),
+             self.font_small.render(footer, True, COLOR_GREEN).get_rect(center=(SCREEN_WIDTH // 2, 708))
+         )
 
         # Conteúdo da Aba 1: Fragmentos Narrativos
         else:
@@ -516,9 +528,9 @@ class UIManager:
         pygame.draw.rect(surface, (20, 52, 38), btn_rect, border_radius=8)
         pygame.draw.rect(surface, COLOR_GREEN, btn_rect, width=2, border_radius=8)
         btn_txt = self.font_hud.render(
-            ">> PRESSIONE [ENTER] OU [ESPAÇO] PARA INICIAR O PRÓLOGO <<",
-            True,
-            COLOR_GREEN
+         f">> PRESSIONE [ENTER] OU [ESPAÇO] PARA INICIAR: {phase.title.upper()} <<",
+         True,
+         COLOR_GREEN
         )
         surface.blit(btn_txt, btn_txt.get_rect(center=btn_rect.center))
 
@@ -592,9 +604,9 @@ class UIManager:
         max_text_width = caption_box.width - (margin_x * 2)
         wrapped_lines = wrap_text_lines(slide.text, self.font_story, max_text_width)
 
-        line_spacing = 28
+        line_spacing = 26 if len(wrapped_lines) >= 5 else 28
         total_text_h = len(wrapped_lines) * line_spacing
-        start_y = caption_box.y + max(20, (caption_box.height - total_text_h) // 2)
+        start_y = caption_box.y + max(14, (caption_box.height - total_text_h) // 2)
 
         for idx, line in enumerate(wrapped_lines):
             line_surf = self.font_story.render(line, True, COLOR_WHITE)
@@ -689,8 +701,8 @@ class UIManager:
         surface.blit(r_surf, r_surf.get_rect(center=(SCREEN_WIDTH // 2, panel.y + 92)))
 
         c_surf = self.font_small.render(
-            "Fase Prólogo Concluída! Continuando patrulha espacial...",
-            True, COLOR_WHITE
+         "Fase O Cerco de Pedra Concluída! Continuando patrulha espacial...",
+         True, COLOR_WHITE
         )
         surface.blit(c_surf, c_surf.get_rect(center=(SCREEN_WIDTH // 2, panel.y + 136)))
 
@@ -885,7 +897,7 @@ class UIManager:
                 f"MOEDAS: {active_profile['coins']}  |  RECORDE: {active_profile['high_score']} pts"
             )
             u_text = (
-                f"Conquistas: {active_profile.get('achievements_count', 0)}/5  |  "
+                f"Conquistas: {active_profile.get('achievements_count', 0)}/20  |  "
                 f"Fragmentos: {active_profile.get('fragments_count', 0)}/5  |  "
                 f"OVNIs Abatidos: {active_profile.get('total_ufos', 0)}"
             )
@@ -1178,7 +1190,7 @@ class UIManager:
                 col1 = [
                     f"Maior Pontuação:    {slot_data['high_score']} pts",
                     f"Maior Distância:    {float(slot_data['max_distance']):0.1f} m",
-                    f"Conquistas / Frag.: {slot_data.get('achievements_count', 0)}/5  |  {slot_data.get('fragments_count', 0)}/5"
+                    f"Conquistas / Frag.: {slot_data.get('achievements_count', 0)}/20  |  {slot_data.get('fragments_count', 0)}/5"
                 ]
                 col2 = [
                     f"Asteroides / OVNIs: {slot_data['total_asteroids']} / {slot_data.get('total_ufos', 0)}",

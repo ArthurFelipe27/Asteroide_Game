@@ -45,6 +45,7 @@ class DatabaseManager:
             player_name TEXT NOT NULL,
             coins INTEGER NOT NULL DEFAULT 0 CHECK (coins >= 0),
             total_ufos_destroyed INTEGER NOT NULL DEFAULT 0 CHECK (total_ufos_destroyed >= 0),
+            weapon_asteroids_destroyed INTEGER NOT NULL DEFAULT 0 CHECK (weapon_asteroids_destroyed >= 0),
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
@@ -171,19 +172,32 @@ class DatabaseManager:
                 if col_name not in existing_score_cols:
                     cursor.execute(f"ALTER TABLE scores ADD COLUMN {col_name} {col_def};")
 
-            # Migração incremental na tabela 'save_slots' para contador persistente de OVNIs
+            # Migração incremental na tabela 'save_slots' para contadores persistentes por arma/OVNI
             cursor.execute("PRAGMA table_info(save_slots);")
             existing_save_cols = {row["name"] for row in cursor.fetchall()}
             if "total_ufos_destroyed" not in existing_save_cols:
                 cursor.execute(
                     "ALTER TABLE save_slots ADD COLUMN total_ufos_destroyed INTEGER NOT NULL DEFAULT 0;"
                 )
-                # Backfill seguro a partir das partidas já salvas no histórico
                 cursor.execute(
                     """
                     UPDATE save_slots
                     SET total_ufos_destroyed = COALESCE(
                         (SELECT SUM(sc.ufos_destroyed) FROM scores sc WHERE sc.save_id = save_slots.id),
+                        0
+                    );
+                    """
+                )
+
+            if "weapon_asteroids_destroyed" not in existing_save_cols:
+                cursor.execute(
+                    "ALTER TABLE save_slots ADD COLUMN weapon_asteroids_destroyed INTEGER NOT NULL DEFAULT 0;"
+                )
+                cursor.execute(
+                    """
+                    UPDATE save_slots
+                    SET weapon_asteroids_destroyed = COALESCE(
+                        (SELECT SUM(sc.asteroids_destroyed) FROM scores sc WHERE sc.save_id = save_slots.id),
                         0
                     );
                     """
@@ -210,8 +224,12 @@ class DatabaseManager:
         clean_name = (player_name or "").strip()[:18] or f"Piloto {slot_number}"
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         insert_sql = """
-        INSERT INTO save_slots (slot_number, player_name, coins, total_ufos_destroyed, created_at, updated_at)
-        VALUES (?, ?, ?, 0, ?, ?);
+        INSERT INTO save_slots (
+            slot_number, player_name, coins,
+            total_ufos_destroyed, weapon_asteroids_destroyed,
+            created_at, updated_at
+        )
+        VALUES (?, ?, ?, 0, 0, ?, ?);
         """
         conn = None
         try:
@@ -237,19 +255,19 @@ class DatabaseManager:
             s.player_name,
             s.coins,
             s.total_ufos_destroyed,
+            s.weapon_asteroids_destroyed,
             s.created_at,
             s.updated_at,
             COALESCE((SELECT MAX(sc.score) FROM scores sc WHERE sc.save_id = s.id), 0) AS high_score,
             COALESCE((SELECT MAX(sc.distance) FROM scores sc WHERE sc.save_id = s.id), 0.0) AS max_distance,
             COALESCE((SELECT COUNT(sc.id) FROM scores sc WHERE sc.save_id = s.id), 0) AS total_matches,
-            COALESCE((SELECT SUM(sc.asteroids_destroyed) FROM scores sc WHERE sc.save_id = s.id), 0) AS total_asteroids,
+            COALESCE((SELECT SUM(sc.asteroids_destroyed) FROM scores sc WHERE sc.save_id = s.id), 0) AS matches_asteroids,
             COALESCE((SELECT SUM(sc.ufos_destroyed) FROM scores sc WHERE sc.save_id = s.id), 0) AS matches_ufos,
             COALESCE(
                 (SELECT COUNT(re.id) FROM reward_events re WHERE re.save_id = s.id AND re.event_key = 'boss_defeated'),
                 0
             ) AS total_bosses,
             COALESCE((SELECT COUNT(u.id) FROM upgrades u WHERE u.save_id = s.id), 0) AS upgrades_count,
-            COALESCE((SELECT COUNT(a.id) FROM achievements a WHERE a.save_id = s.id), 0) AS achievements_count,
             COALESCE((SELECT COUNT(f.id) FROM collected_fragments f WHERE f.save_id = s.id), 0) AS fragments_count,
             COALESCE((SELECT COUNT(cp.id) FROM campaign_progress cp WHERE cp.save_id = s.id AND cp.started = 1), 0) AS phases_started,
             COALESCE((SELECT COUNT(cp.id) FROM campaign_progress cp WHERE cp.save_id = s.id AND cp.completed = 1), 0) AS phases_completed
@@ -266,10 +284,13 @@ class DatabaseManager:
                 return None
 
             profile = dict(row)
-            # Garante consistência entre o contador persistente imediato e saves antigos
             profile["total_ufos"] = max(
                 int(profile.get("total_ufos_destroyed", 0)),
                 int(profile.get("matches_ufos", 0))
+            )
+            profile["total_asteroids"] = max(
+                int(profile.get("weapon_asteroids_destroyed", 0)),
+                int(profile.get("matches_asteroids", 0))
             )
 
             cursor.execute(
@@ -293,6 +314,11 @@ class DatabaseManager:
             profile["achievements"] = {
                 r["achievement_key"]: r["unlocked_at"] for r in cursor.fetchall()
             }
+            # Contabiliza apenas conquistas presentes no catálogo oficial de 20 conquistas
+            from asteroids.systems.achievement_manager import ACHIEVEMENTS_BY_KEY
+            profile["achievements_count"] = sum(
+                1 for k in profile["achievements"] if k in ACHIEVEMENTS_BY_KEY
+            )
 
             cursor.execute(
                 "SELECT fragment_key, collected_at FROM collected_fragments WHERE save_id = ? ORDER BY id ASC;",
@@ -302,7 +328,6 @@ class DatabaseManager:
                 r["fragment_key"]: r["collected_at"] for r in cursor.fetchall()
             }
 
-            # Determina pelo estado persistente real se o save já iniciou progresso de campanha
             has_progress = (
                 int(profile["phases_started"]) > 0
                 or int(profile["total_matches"]) > 0
@@ -373,7 +398,7 @@ class DatabaseManager:
                 conn.close()
 
     # =========================================================================
-    # CONQUISTAS, FRAGMENTOS NARRATIVOS, PROGRESSO DE CAMPANHA E CONTADOR DE OVNIs
+    # CONQUISTAS, FRAGMENTOS NARRATIVOS, PROGRESSO DE CAMPANHA E CONTADORES
     # =========================================================================
 
     def increment_ufo_kills(self, save_id: int, count: int = 1) -> int:
@@ -426,6 +451,92 @@ class DatabaseManager:
             return int(row["total_ufos_destroyed"]) if row else 0
         except sqlite3.Error:
             return 0
+        finally:
+            if conn:
+                conn.close()
+
+    def increment_weapon_asteroid_kills(self, save_id: int, count: int = 1) -> int:
+        """
+        Incrementa imediatamente e de forma persistente o total de asteroides
+        destruídos diretamente por armas da nave no save ativo.
+        """
+        if count <= 0:
+            return self.get_weapon_asteroids_destroyed(save_id)
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE;")
+            cursor.execute(
+                """
+                UPDATE save_slots
+                SET weapon_asteroids_destroyed = weapon_asteroids_destroyed + ?, updated_at = ?
+                WHERE id = ?;
+                """,
+                (int(count), now_str, int(save_id))
+            )
+            cursor.execute(
+                "SELECT weapon_asteroids_destroyed FROM save_slots WHERE id = ?;",
+                (int(save_id),)
+            )
+            row = cursor.fetchone()
+            conn.commit()
+            return int(row["weapon_asteroids_destroyed"]) if row else 0
+        except sqlite3.Error:
+            if conn:
+                conn.rollback()
+            return 0
+        finally:
+            if conn:
+                conn.close()
+
+    def get_weapon_asteroids_destroyed(self, save_id: int) -> int:
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT weapon_asteroids_destroyed FROM save_slots WHERE id = ?;",
+                (int(save_id),)
+            )
+            row = cursor.fetchone()
+            return int(row["weapon_asteroids_destroyed"]) if row else 0
+        except sqlite3.Error:
+            return 0
+        finally:
+            if conn:
+                conn.close()
+
+    def get_save_coins(self, save_id: int) -> int:
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("SELECT coins FROM save_slots WHERE id = ?;", (int(save_id),))
+            row = cursor.fetchone()
+            return int(row["coins"]) if row else 0
+        except sqlite3.Error:
+            return 0
+        finally:
+            if conn:
+                conn.close()
+
+    def has_boss_reward_event(
+        self, save_id: int, event_key: str = BOSS_REWARD_EVENT_KEY
+    ) -> bool:
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT 1 FROM reward_events WHERE save_id = ? AND event_key = ? LIMIT 1;",
+                (int(save_id), event_key)
+            )
+            return cursor.fetchone() is not None
+        except sqlite3.Error:
+            return False
         finally:
             if conn:
                 conn.close()

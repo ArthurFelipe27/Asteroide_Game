@@ -1,6 +1,7 @@
 """
 Controlador principal de estados, simulação, áudio, conquistas, fragmentos
-narrativos, personalização de nave, modal de pausa e renderização (game.py).
+narrativos, personalização de nave, modal de pausa, modal de fim de jogo
+e renderização (game.py).
 """
 
 import math
@@ -13,6 +14,8 @@ import pygame
 from asteroids.core.settings import (
     SCREEN_WIDTH,
     SCREEN_HEIGHT,
+    PLAYFIELD_HEIGHT,
+    WINDOW_HEIGHT,
     FPS,
     TITLE,
     INITIAL_SPAWN_INTERVAL,
@@ -137,10 +140,10 @@ class AsteroidsGame:
 
     def __init__(self) -> None:
         pygame.init()
-        self.screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
+        self.screen = pygame.display.set_mode((SCREEN_WIDTH, WINDOW_HEIGHT))
         pygame.display.set_caption(TITLE)
         self.clock = pygame.time.Clock()
-        self._scene_surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
+        self._scene_surface = pygame.Surface((SCREEN_WIDTH, WINDOW_HEIGHT))
 
         AssetManager.get_instance().preload_all()
 
@@ -163,6 +166,7 @@ class AsteroidsGame:
         self.previous_menu_state = "MENU"
         self.menu_index = 0
         self.pause_cursor_index = 0
+        self.game_over_cursor_index = 0
         self.ship_color_cursor_index = 0
         self.audio_cursor_index = 0
         self.slot_cursor_index = 0
@@ -512,6 +516,7 @@ class AsteroidsGame:
         self.state = "PLAYING"
         self.state_before_pause = "PLAYING"
         self.pause_cursor_index = 0
+        self.game_over_cursor_index = 0
 
     def _commit_partial_session_coins(self) -> None:
         self.achievement_system.flush_pending_stats()
@@ -714,6 +719,13 @@ class AsteroidsGame:
                 self._handle_paused_mouse_events(event)
                 continue
 
+            if self.state == "GAME_OVER" and event.type in (
+                pygame.MOUSEMOTION,
+                pygame.MOUSEBUTTONDOWN
+            ):
+                self._handle_game_over_mouse_events(event)
+                continue
+
             if self.state == "SHIP_CUSTOMIZATION" and event.type in (
                 pygame.MOUSEMOTION,
                 pygame.MOUSEBUTTONDOWN
@@ -834,7 +846,7 @@ class AsteroidsGame:
                     self.ship_color_cursor_index = idx
                     self._confirm_selected_ship_color()
                     return
-            back_btn = pygame.Rect(SCREEN_WIDTH // 2 - 260, 620, 520, 46)
+            back_btn = pygame.Rect(SCREEN_WIDTH // 2 - 260, 650, 520, 48)
             if back_btn.collidepoint(event.pos):
                 self.close_ship_customization_screen()
 
@@ -1098,19 +1110,59 @@ class AsteroidsGame:
                     self._execute_pause_modal_action(idx)
                     break
 
-    def _handle_game_over_events(self, event: pygame.event.Event) -> None:
-        if event.key in (pygame.K_RETURN, pygame.K_r):
+    def _execute_game_over_action(self, index: int) -> None:
+        """
+        Executa a opção selecionada no Modal de Fim de Jogo:
+        0 -> Jogar Novamente (Sem rever Slides)
+        1 -> Abrir Loja de Melhorias (Mantém Sessão)
+        2 -> Ver Ranking Top 10
+        3 -> Encerrar Sessão e Voltar ao Menu Principal
+        4 -> Sair do Jogo
+        """
+        if index == 0:
             self.start_new_game()
-        elif event.key == pygame.K_l:
+        elif index == 1:
             self.open_shop_from_session()
-        elif event.key == pygame.K_h:
+        elif index == 2:
             self._refresh_ranking_cache()
             self.state = "HIGH_SCORES"
             self._activate_lobby_music_if_needed()
-        elif event.key == pygame.K_m:
+        elif index == 3:
             self.return_to_lobby()
-        elif event.key == pygame.K_ESCAPE:
+        elif index == 4:
             self.quit_game()
+
+    def _handle_game_over_events(self, event: pygame.event.Event) -> None:
+        if event.key in (pygame.K_UP, pygame.K_w):
+            self.game_over_cursor_index = (self.game_over_cursor_index - 1) % 5
+        elif event.key in (pygame.K_DOWN, pygame.K_s):
+            self.game_over_cursor_index = (self.game_over_cursor_index + 1) % 5
+        elif event.key == pygame.K_RETURN:
+            self._execute_game_over_action(self.game_over_cursor_index)
+        elif event.key == pygame.K_r:
+            self._execute_game_over_action(0)
+        elif event.key == pygame.K_l:
+            self._execute_game_over_action(1)
+        elif event.key == pygame.K_h:
+            self._execute_game_over_action(2)
+        elif event.key == pygame.K_m:
+            self._execute_game_over_action(3)
+        elif event.key == pygame.K_ESCAPE:
+            self._execute_game_over_action(4)
+
+    def _handle_game_over_mouse_events(self, event: pygame.event.Event) -> None:
+        btn_rects = self.ui.get_game_over_button_rects()
+        if event.type == pygame.MOUSEMOTION:
+            for idx, r in enumerate(btn_rects):
+                if r.collidepoint(event.pos):
+                    self.game_over_cursor_index = idx
+                    break
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            for idx, r in enumerate(btn_rects):
+                if r.collidepoint(event.pos):
+                    self.game_over_cursor_index = idx
+                    self._execute_game_over_action(idx)
+                    break
 
     def _handle_high_scores_events(self, event: pygame.event.Event) -> None:
         if event.key == pygame.K_TAB:
@@ -1213,8 +1265,7 @@ class AsteroidsGame:
             self.story_intro.update(dt)
             return
 
-        # Enquanto estiver em PAUSED (ou AUDIO_SETTINGS aberto a partir da pausa),
-        # congela partículas, projéteis, asteroides, inimigos e todos os temporizadores de jogo
+        # Enquanto estiver em PAUSED, GAME_OVER ou menus, congela a simulação da partida
         if self.state not in self.ACTIVE_SIMULATION_STATES:
             return
 
@@ -1546,7 +1597,6 @@ class AsteroidsGame:
                 col_radius = p_rad + ast.radius
                 hit = check_segment_circle_collision(p_prev, p_pos, ast.pos, col_radius)
                 if not hit:
-                    # Fallback toroidal apenas se o projétil estiver próximo às bordas da tela
                     if (
                         p_pos.x < col_radius
                         or p_pos.x > SCREEN_WIDTH - col_radius
@@ -1737,6 +1787,7 @@ class AsteroidsGame:
         if self.is_new_record:
             self.high_score = final_score
 
+        self.game_over_cursor_index = 0
         self.state = "GAME_OVER"
 
     def render(self) -> None:
@@ -1833,6 +1884,9 @@ class AsteroidsGame:
                 )
 
         elif self.state in (*self.ACTIVE_SIMULATION_STATES, "PAUSED", "GAME_OVER"):
+            # Restringe o desenho de entidades espaciais à área de combate (0..PLAYFIELD_HEIGHT)
+            scene_surface.set_clip(pygame.Rect(0, 0, SCREEN_WIDTH, PLAYFIELD_HEIGHT))
+
             self.asteroids_group.draw(scene_surface)
             self.coins_group.draw(scene_surface)
             self.fragments_group.draw(scene_surface)
@@ -1860,6 +1914,8 @@ class AsteroidsGame:
 
             for p in self.particles:
                 p.draw(scene_surface)
+
+            scene_surface.set_clip(None)
 
             active_boss_for_hud = (
                 self.boss
@@ -1921,7 +1977,8 @@ class AsteroidsGame:
                     session_coins=self.last_committed_session_coins,
                     total_coins=persistent_coins,
                     high_score=self.high_score,
-                    is_new_record=self.is_new_record
+                    is_new_record=self.is_new_record,
+                    selected_button_index=self.game_over_cursor_index
                 )
 
         elif self.state == "HIGH_SCORES":

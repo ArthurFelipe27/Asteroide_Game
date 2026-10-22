@@ -6,9 +6,12 @@ power-ups, economia de moedas, slots de salvamento, loja, OVNIs e Asteroid Boss.
 
 from asteroids.core.paths import PROJECT_ROOT as BASE_DIR, DB_PATH
 
-# Configurações de Tela e Performance
+# Configurações de Tela, Arena de Combate e Footer Dedicado
 SCREEN_WIDTH = 1000
-SCREEN_HEIGHT = 750
+PLAYFIELD_HEIGHT = 750
+SCREEN_HEIGHT = PLAYFIELD_HEIGHT          # Altura lógica da área de combate (0..750)
+HUD_FOOTER_HEIGHT = 100                   # Barra inferior exclusiva de status (750..850)
+WINDOW_HEIGHT = PLAYFIELD_HEIGHT + HUD_FOOTER_HEIGHT  # Altura total da janela (850px)
 FPS = 60
 TITLE = "Asteroids 2D - Overheat, Boss 1500 HP & Retro Edition"
 

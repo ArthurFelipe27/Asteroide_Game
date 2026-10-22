@@ -592,18 +592,32 @@ class UIManager:
         surface.blit(back_surf, back_surf.get_rect(center=btn_rect.center))
 
     # =========================================================================
-    # SELEÇÃO DE FASES DA CAMPANHA E INTRODUÇÃO NARRATIVA (7 SLIDES)
+    # SELEÇÃO DE FASES DA CAMPANHA (COM BOTÕES VISÍVEIS E DIMENSIONADOS)
     # =========================================================================
+
+    @staticmethod
+    def get_phase_select_button_rects() -> List[pygame.Rect]:
+        """
+        Retorna os retângulos dos 2 botões da tela de Seleção de Missão:
+        0 -> Iniciar Missão
+        1 -> Voltar ao Menu Principal
+        """
+        btn_w = 560
+        start_x = (SCREEN_WIDTH - btn_w) // 2
+        start_btn = pygame.Rect(start_x, 646, btn_w, 46)
+        back_btn = pygame.Rect(start_x, 702, btn_w, 44)
+        return [start_btn, back_btn]
 
     def draw_phase_select_screen(
         self,
         surface: pygame.Surface,
         phases: List[CampaignPhase],
         selected_index: int,
-        active_profile: Optional[Dict[str, Any]]
+        active_profile: Optional[Dict[str, Any]],
+        selected_button_index: int = 0
     ) -> None:
         title_surf = self.font_title.render("SELEÇÃO DE MISSÃO — CAMPANHA", True, COLOR_CYAN)
-        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 56)))
+        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 52)))
 
         if active_profile:
             prof_str = (
@@ -611,7 +625,7 @@ class UIManager:
                 f"MOEDAS: {active_profile['coins']}  |  RECORDE: {active_profile['high_score']} pts"
             )
             p_surf = self.font_small.render(prof_str, True, COLOR_GOLD)
-            surface.blit(p_surf, p_surf.get_rect(center=(SCREEN_WIDTH // 2, 94)))
+            surface.blit(p_surf, p_surf.get_rect(center=(SCREEN_WIDTH // 2, 90)))
 
         if not phases:
             empty_surf = self.font_subtitle.render("Nenhuma fase disponível.", True, COLOR_RED)
@@ -620,9 +634,10 @@ class UIManager:
 
         phase = phases[max(0, min(selected_index, len(phases) - 1))]
 
-        card_rect = pygame.Rect(SCREEN_WIDTH // 2 - 330, 126, 660, 505)
+        card_rect = pygame.Rect(SCREEN_WIDTH // 2 - 330, 118, 660, 508)
         pygame.draw.rect(surface, (16, 22, 38), card_rect, border_radius=12)
         pygame.draw.rect(surface, COLOR_CYAN, card_rect, width=3, border_radius=12)
+        self._draw_retro_corner_brackets(surface, card_rect, COLOR_GOLD, corner_len=16)
 
         cover_box = pygame.Rect(card_rect.x + 30, card_rect.y + 22, card_rect.width - 60, 345)
         pygame.draw.rect(surface, (8, 10, 18), cover_box, border_radius=8)
@@ -675,19 +690,58 @@ class UIManager:
             status_badge.get_rect(center=(SCREEN_WIDTH // 2, cover_box.bottom + 110))
         )
 
-        btn_rect = pygame.Rect(SCREEN_WIDTH // 2 - 280, 658, 560, 48)
-        pygame.draw.rect(surface, (20, 52, 38), btn_rect, border_radius=8)
-        pygame.draw.rect(surface, COLOR_GREEN, btn_rect, width=2, border_radius=8)
-        btn_txt = self.font_hud.render(
-            f">> PRESSIONE [ENTER] OU [ESPAÇO] PARA INICIAR: {phase.title.upper()} <<",
-            True,
-            COLOR_GREEN
-        )
-        surface.blit(btn_txt, btn_txt.get_rect(center=btn_rect.center))
+        btn_rects = self.get_phase_select_button_rects()
+        start_rect, back_rect = btn_rects[0], btn_rects[1]
 
-        footer_str = "[ENTER / ESPAÇO] Iniciar Missão   |   [ESC / BACKSPACE] Voltar ao Menu Principal"
-        f_surf = self.font_small.render(footer_str, True, COLOR_GRAY)
-        surface.blit(f_surf, f_surf.get_rect(center=(SCREEN_WIDTH // 2, 748)))
+        # Botão 1: Iniciar Missão (dimensionado para caber confortavelmente dentro do botão)
+        is_start_sel = selected_button_index == 0
+        pygame.draw.rect(
+            surface,
+            (22, 56, 40) if is_start_sel else (16, 30, 28),
+            start_rect,
+            border_radius=8
+        )
+        pygame.draw.rect(
+            surface,
+            COLOR_GREEN if is_start_sel else COLOR_DARK_GRAY,
+            start_rect,
+            width=2,
+            border_radius=8
+        )
+        start_label = (
+            f">>  INICIAR MISSÃO: {phase.title.upper()}  <<"
+            if is_start_sel
+            else f"INICIAR MISSÃO: {phase.title.upper()}"
+        )
+        start_surf = self.font_hud.render(
+            start_label, True, COLOR_GREEN if is_start_sel else COLOR_WHITE
+        )
+        surface.blit(start_surf, start_surf.get_rect(center=start_rect.center))
+
+        # Botão 2: Voltar ao Menu Principal
+        is_back_sel = selected_button_index == 1
+        pygame.draw.rect(
+            surface,
+            (28, 38, 64) if is_back_sel else (16, 22, 36),
+            back_rect,
+            border_radius=8
+        )
+        pygame.draw.rect(
+            surface,
+            COLOR_GOLD if is_back_sel else COLOR_CYAN,
+            back_rect,
+            width=2,
+            border_radius=8
+        )
+        back_label = (
+            ">>  Voltar ao Menu Principal  <<"
+            if is_back_sel
+            else "Voltar ao Menu Principal"
+        )
+        back_surf = self.font_hud.render(
+            back_label, True, COLOR_YELLOW if is_back_sel else COLOR_CYAN
+        )
+        surface.blit(back_surf, back_surf.get_rect(center=back_rect.center))
 
     def draw_story_intro_screen(
         self,
@@ -1591,17 +1645,17 @@ class UIManager:
         )
         self.draw_notifications(surface, start_y=690)
 
-    # =========================================================================
-    # MODAL DE PAUSA E MODAL REDESENHADO DE FIM DE JOGO
+   # =========================================================================
+    # MODAL DE PAUSA CORRIGIDO (SEM VAZAMENTO DE TEXTO)
     # =========================================================================
 
     @staticmethod
     def get_pause_button_rects() -> List[pygame.Rect]:
-        btn_w = 420
-        btn_h = 52
-        gap = 16
+        btn_w = 460
+        btn_h = 50
+        gap = 14
         start_x = (SCREEN_WIDTH - btn_w) // 2
-        start_y = 262
+        start_y = 258
         return [
             pygame.Rect(start_x, start_y + idx * (btn_h + gap), btn_w, btn_h)
             for idx in range(4)
@@ -1616,26 +1670,26 @@ class UIManager:
         overlay.fill((6, 9, 18, 205))
         surface.blit(overlay, (0, 0))
 
-        modal_rect = pygame.Rect(SCREEN_WIDTH // 2 - 260, 134, 520, 445)
+        modal_rect = pygame.Rect(SCREEN_WIDTH // 2 - 280, 130, 560, 460)
         pygame.draw.rect(surface, (14, 20, 36), modal_rect, border_radius=12)
         pygame.draw.rect(surface, COLOR_CYAN, modal_rect, width=3, border_radius=12)
         self._draw_retro_corner_brackets(surface, modal_rect, COLOR_GOLD)
 
         p_surf = self.font_title.render("JOGO PAUSADO", True, COLOR_GOLD)
-        surface.blit(p_surf, p_surf.get_rect(center=(SCREEN_WIDTH // 2, modal_rect.y + 52)))
+        surface.blit(p_surf, p_surf.get_rect(center=(SCREEN_WIDTH // 2, modal_rect.y + 50)))
 
         sub_surf = self.font_small.render(
-            "SIMULAÇÃO SUSPENSA — TEMPORIZADORES E SISTEMAS EM ESPERA",
+            "SIMULAÇÃO SUSPENSA — TEMPORIZADORES EM ESPERA",
             True,
             COLOR_CYAN
         )
-        surface.blit(sub_surf, sub_surf.get_rect(center=(SCREEN_WIDTH // 2, modal_rect.y + 88)))
+        surface.blit(sub_surf, sub_surf.get_rect(center=(SCREEN_WIDTH // 2, modal_rect.y + 86)))
 
         pygame.draw.line(
             surface,
             COLOR_DARK_GRAY,
-            (modal_rect.x + 36, modal_rect.y + 108),
-            (modal_rect.right - 36, modal_rect.y + 108),
+            (modal_rect.x + 36, modal_rect.y + 106),
+            (modal_rect.right - 36, modal_rect.y + 106),
             2
         )
 
@@ -1648,26 +1702,25 @@ class UIManager:
                 bg_col = (26, 52, 48) if idx == 0 else (28, 38, 66)
                 border_col = COLOR_GREEN if idx == 0 else COLOR_GOLD
                 txt_col = COLOR_GREEN if idx == 0 else COLOR_YELLOW
-                prefix = ">>  "
-                suffix = "  <<"
+                display_txt = f">>  {label}  <<"
             else:
                 bg_col = (18, 24, 42)
                 border_col = COLOR_DARK_GRAY
                 txt_col = COLOR_WHITE
-                prefix = ""
-                suffix = ""
+                display_txt = label
 
             pygame.draw.rect(surface, bg_col, b_rect, border_radius=8)
             pygame.draw.rect(surface, border_col, b_rect, width=2, border_radius=8)
 
-            lbl_surf = self.font_subtitle.render(f"{prefix}{label}{suffix}", True, txt_col)
+            # Garante que qualquer rótulo caiba sempre dentro da largura interna do botão
+            lbl_surf = self.font_subtitle.render(display_txt, True, txt_col)
+            if lbl_surf.get_width() > b_rect.width - 24:
+                lbl_surf = self.font_hud.render(display_txt, True, txt_col)
             surface.blit(lbl_surf, lbl_surf.get_rect(center=b_rect.center))
 
-        footer_hint = (
-            "[SETAS / MOUSE] Selecionar   |   [ENTER / CLIQUE] Confirmar   |   [ESC / P] Continuar"
-        )
+        footer_hint = "[SETAS/MOUSE] Navegar  |  [ENTER/CLIQUE] Confirmar  |  [ESC/P] Continuar"
         f_surf = self.font_small.render(footer_hint, True, COLOR_GRAY)
-        surface.blit(f_surf, f_surf.get_rect(center=(SCREEN_WIDTH // 2, modal_rect.bottom - 24)))
+        surface.blit(f_surf, f_surf.get_rect(center=(SCREEN_WIDTH // 2, modal_rect.bottom - 26)))
 
     @staticmethod
     def get_game_over_button_rects() -> List[pygame.Rect]:
@@ -1789,40 +1842,174 @@ class UIManager:
 
         self.draw_notifications(surface, start_y=36)
 
+    # =========================================================================
+    # SEÇÃO DE RANKINGS REDESENHADA (PAINEL ESTRUTURADO + BOTÃO "VOLTAR")
+    # =========================================================================
+
+    @staticmethod
+    def get_high_scores_back_button_rect() -> pygame.Rect:
+        """Retorna o retângulo do botão 'Voltar' na tela de Rankings."""
+        return pygame.Rect(SCREEN_WIDTH // 2 - 150, 728, 300, 46)
+
+    @staticmethod
+    def get_high_scores_filter_button_rect() -> pygame.Rect:
+        """Retorna o retângulo clicável da barra de alternância de filtro (TAB)."""
+        return pygame.Rect(SCREEN_WIDTH // 2 - 310, 92, 620, 34)
+
     def draw_high_scores(
         self,
         surface: pygame.Surface,
         scores_list: List[Dict[str, Any]],
-        filter_label: str
+        filter_label: str,
+        back_button_hovered: bool = True
     ) -> None:
-        title_surf = self.font_title.render("RANKING - TOP 10", True, COLOR_YELLOW)
-        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 68)))
+        title_surf = self.font_title.render("RANKING — TOP 10 PILOTOS", True, COLOR_GOLD)
+        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 52)))
 
+        # Barra de filtro superior (Global vs Save Ativo)
+        filter_rect = self.get_high_scores_filter_button_rect()
+        pygame.draw.rect(surface, (16, 26, 44), filter_rect, border_radius=6)
+        pygame.draw.rect(surface, COLOR_CYAN, filter_rect, width=1, border_radius=6)
         sub_surf = self.font_small.render(
-            f"Exibindo: {filter_label}  (Pressione [TAB] para alternar Global / Perfil Ativo)",
-            True, COLOR_CYAN
+            f"Filtro Ativo: {filter_label}   |   [TAB / CLIQUE] Alternar Global / Save Ativo",
+            True,
+            COLOR_CYAN
         )
-        surface.blit(sub_surf, sub_surf.get_rect(center=(SCREEN_WIDTH // 2, 110)))
+        surface.blit(sub_surf, sub_surf.get_rect(center=filter_rect.center))
 
-        headers = f"{'#':<3} {'PILOTO':<14} {'PONTOS':>7} {'DISTÂNCIA':>10} {'AST/OVNI/BOSS':>15} {'DATA/HORA':>18}"
-        h_surf = self.font_body.render(headers, True, COLOR_CYAN)
-        surface.blit(h_surf, h_surf.get_rect(center=(SCREEN_WIDTH // 2, 155)))
-        pygame.draw.line(surface, COLOR_DARK_GRAY, (65, 178), (SCREEN_WIDTH - 65, 178), 2)
+        # Painel principal da tabela de Ranking (isola do fundo estrelado para leitura limpa)
+        table_panel = pygame.Rect(50, 140, SCREEN_WIDTH - 100, 566)
+        pygame.draw.rect(surface, (12, 16, 28), table_panel, border_radius=12)
+        pygame.draw.rect(surface, COLOR_DARK_GRAY, table_panel, width=2, border_radius=12)
+        self._draw_retro_corner_brackets(surface, table_panel, COLOR_CYAN, corner_len=16)
+
+        # Cabeçalho das colunas com fundo próprio e coordenadas X dedicadas
+        header_bg = pygame.Rect(table_panel.x + 12, table_panel.y + 12, table_panel.width - 24, 38)
+        pygame.draw.rect(surface, (20, 30, 52), header_bg, border_radius=6)
+        pygame.draw.rect(surface, COLOR_CYAN, header_bg, width=1, border_radius=6)
+
+        col_rank_x = table_panel.x + 42
+        col_pilot_x = table_panel.x + 95
+        col_score_right = table_panel.x + 385
+        col_dist_right = table_panel.x + 520
+        col_kills_center = table_panel.x + 635
+        col_date_right = table_panel.right - 28
+
+        header_y = header_bg.centery
+        h_rank = self.font_hud.render("POS", True, COLOR_GOLD)
+        h_pilot = self.font_hud.render("PILOTO", True, COLOR_CYAN)
+        h_score = self.font_hud.render("PONTOS", True, COLOR_CYAN)
+        h_dist = self.font_hud.render("DISTÂNCIA", True, COLOR_CYAN)
+        h_kills = self.font_hud.render("AST / OVNI / BOSS", True, COLOR_CYAN)
+        h_date = self.font_hud.render("DATA / HORA", True, COLOR_CYAN)
+
+        surface.blit(h_rank, h_rank.get_rect(center=(col_rank_x, header_y)))
+        surface.blit(h_pilot, h_pilot.get_rect(midleft=(col_pilot_x, header_y)))
+        surface.blit(h_score, h_score.get_rect(midright=(col_score_right, header_y)))
+        surface.blit(h_dist, h_dist.get_rect(midright=(col_dist_right, header_y)))
+        surface.blit(h_kills, h_kills.get_rect(center=(col_kills_center, header_y)))
+        surface.blit(h_date, h_date.get_rect(midright=(col_date_right, header_y)))
 
         if not scores_list:
-            empty = self.font_subtitle.render("Nenhuma partida registrada.", True, COLOR_GRAY)
-            surface.blit(empty, empty.get_rect(center=(SCREEN_WIDTH // 2, 370)))
+            empty_box = pygame.Rect(table_panel.centerx - 260, table_panel.centery - 45, 520, 90)
+            pygame.draw.rect(surface, (18, 22, 36), empty_box, border_radius=8)
+            pygame.draw.rect(surface, COLOR_DARK_GRAY, empty_box, width=1, border_radius=8)
+            empty = self.font_subtitle.render("Nenhuma partida registrada ainda.", True, COLOR_GRAY)
+            surface.blit(empty, empty.get_rect(center=empty_box.center))
         else:
-            for idx, row in enumerate(scores_list):
-                comb = f"{int(row['asteroids_destroyed'])}/{int(row.get('ufos_destroyed', 0))}/{int(row.get('bosses_defeated', 0))}"
-                line = (
-                    f"{idx+1:<3} {str(row['player_name'])[:13]:<14} "
-                    f"{int(row['score']):>7} {float(row['distance']):>9.1f}m "
-                    f"{comb:>15} {str(row['played_at'])[:16]:>18}"
-                )
-                c = COLOR_YELLOW if idx == 0 else (COLOR_ORANGE if idx <= 2 else COLOR_WHITE)
-                r_surf = self.font_body.render(line, True, c)
-                surface.blit(r_surf, r_surf.get_rect(center=(SCREEN_WIDTH // 2, 208 + idx * 42)))
+            rows_start_y = header_bg.bottom + 10
+            row_h = 46
+            row_gap = 4
 
-        back = self.font_body.render("Pressione [ESC], [ENTER] ou [M] para voltar", True, COLOR_GREEN)
-        surface.blit(back, back.get_rect(center=(SCREEN_WIDTH // 2, 725)))
+            for idx, row in enumerate(scores_list[:10]):
+                row_y = rows_start_y + idx * (row_h + row_gap)
+                row_rect = pygame.Rect(table_panel.x + 14, row_y, table_panel.width - 28, row_h)
+
+                if idx == 0:
+                    row_bg = (34, 30, 16)
+                    row_border = COLOR_GOLD
+                    text_color = COLOR_YELLOW
+                    rank_badge_col = COLOR_GOLD
+                elif idx == 1:
+                    row_bg = (26, 28, 38)
+                    row_border = (180, 190, 210)
+                    text_color = (225, 230, 240)
+                    rank_badge_col = (190, 200, 220)
+                elif idx == 2:
+                    row_bg = (32, 22, 18)
+                    row_border = COLOR_ORANGE
+                    text_color = COLOR_ORANGE
+                    rank_badge_col = COLOR_ORANGE
+                else:
+                    row_bg = (16, 22, 36) if idx % 2 == 0 else (13, 18, 30)
+                    row_border = (30, 38, 58)
+                    text_color = COLOR_WHITE
+                    rank_badge_col = COLOR_DARK_GRAY
+
+                pygame.draw.rect(surface, row_bg, row_rect, border_radius=6)
+                pygame.draw.rect(
+                    surface, row_border, row_rect, width=2 if idx < 3 else 1, border_radius=6
+                )
+
+                cy = row_rect.centery
+
+                # Badge de Posição (#1 a #10)
+                badge_rect = pygame.Rect(col_rank_x - 20, cy - 14, 40, 28)
+                pygame.draw.rect(
+                    surface,
+                    (24, 30, 48) if idx >= 3 else (16, 18, 26),
+                    badge_rect,
+                    border_radius=5
+                )
+                pygame.draw.rect(surface, rank_badge_col, badge_rect, width=1, border_radius=5)
+                pos_surf = self.font_hud.render(f"#{idx + 1}", True, text_color)
+                surface.blit(pos_surf, pos_surf.get_rect(center=badge_rect.center))
+
+                # Nome do Piloto
+                pilot_name = str(row.get("player_name", "Piloto"))[:15]
+                p_surf = self.font_hud.render(pilot_name, True, text_color)
+                surface.blit(p_surf, p_surf.get_rect(midleft=(col_pilot_x, cy)))
+
+                # Pontuação
+                score_val = f"{int(row.get('score', 0))} pts"
+                s_surf = self.font_hud.render(score_val, True, COLOR_GOLD if idx == 0 else text_color)
+                surface.blit(s_surf, s_surf.get_rect(midright=(col_score_right, cy)))
+
+                # Distância
+                dist_val = f"{float(row.get('distance', 0.0)):0.1f} m"
+                d_surf = self.font_body.render(dist_val, True, COLOR_CYAN if idx < 3 else COLOR_WHITE)
+                surface.blit(d_surf, d_surf.get_rect(midright=(col_dist_right, cy)))
+
+                # Abates (Asteroides / OVNIs / Boss)
+                ast_c = int(row.get("asteroids_destroyed", 0))
+                ufo_c = int(row.get("ufos_destroyed", 0))
+                boss_c = int(row.get("bosses_defeated", 0))
+                kills_str = f"{ast_c:3d} / {ufo_c:2d} / {boss_c:1d}"
+                k_surf = self.font_body.render(kills_str, True, COLOR_PURPLE if ufo_c > 0 or boss_c > 0 else COLOR_GRAY)
+                surface.blit(k_surf, k_surf.get_rect(center=(col_kills_center, cy)))
+
+                # Data / Hora
+                date_str = str(row.get("played_at", ""))[:16]
+                dt_surf = self.font_small.render(date_str, True, COLOR_GRAY)
+                surface.blit(dt_surf, dt_surf.get_rect(midright=(col_date_right, cy)))
+
+        # Botão visível "Voltar"
+        back_rect = self.get_high_scores_back_button_rect()
+        pygame.draw.rect(
+            surface,
+            (22, 54, 38) if back_button_hovered else (16, 26, 38),
+            back_rect,
+            border_radius=8
+        )
+        pygame.draw.rect(
+            surface,
+            COLOR_GREEN if back_button_hovered else COLOR_CYAN,
+            back_rect,
+            width=2,
+            border_radius=8
+        )
+        b_label = ">>  Voltar  <<" if back_button_hovered else "Voltar"
+        b_surf = self.font_subtitle.render(
+            b_label, True, COLOR_GREEN if back_button_hovered else COLOR_WHITE
+        )
+        surface.blit(b_surf, b_surf.get_rect(center=back_rect.center))

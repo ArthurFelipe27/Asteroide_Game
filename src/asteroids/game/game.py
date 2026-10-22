@@ -1,7 +1,7 @@
 """
 Controlador principal de estados, simulação, áudio, conquistas, fragmentos
-narrativos, personalização de nave, modal de pausa, modal de fim de jogo
-e renderização (game.py).
+narrativos, personalização de nave, modal de pausa, modal de fim de jogo,
+rankings e renderização (game.py).
 """
 
 import math
@@ -165,6 +165,7 @@ class AsteroidsGame:
         self.state_before_pause = "PLAYING"
         self.previous_menu_state = "MENU"
         self.menu_index = 0
+        self.phase_select_button_index = 0
         self.pause_cursor_index = 0
         self.game_over_cursor_index = 0
         self.ship_color_cursor_index = 0
@@ -175,6 +176,8 @@ class AsteroidsGame:
         self.typed_profile_name: str = "Piloto"
         self.shop_cursor_index: int = 0
         self.ranking_only_active_save: bool = False
+        self.high_scores_origin_state: str = "MENU"
+        self.high_scores_back_hovered: bool = True
 
         # Estados da seção "Fragmentos & Conquistas"
         self.collection_tab: int = 0
@@ -352,6 +355,22 @@ class AsteroidsGame:
     def close_credits_screen(self) -> None:
         self.state = "MENU"
 
+    def open_high_scores_screen(self, origin_state: str = "MENU") -> None:
+        """Abre a seção de Rankings preservando a tela de origem ('MENU' ou 'GAME_OVER')."""
+        self.high_scores_origin_state = origin_state
+        self.high_scores_back_hovered = True
+        self._refresh_ranking_cache()
+        self.state = "HIGH_SCORES"
+        if origin_state == "MENU":
+            self._activate_lobby_music_if_needed()
+
+    def close_high_scores_screen(self) -> None:
+        """Retorna com segurança à tela anterior que abriu o Ranking."""
+        if self.high_scores_origin_state == "GAME_OVER":
+            self.state = "GAME_OVER"
+        else:
+            self.return_to_lobby()
+
     def open_collection_screen(self) -> None:
         """Abre a seção 'Fragmentos & Conquistas' associada ao save ativo."""
         if not self.save_manager.has_active_save():
@@ -422,6 +441,7 @@ class AsteroidsGame:
             return
 
         self.save_manager.refresh_active_profile()
+        self.phase_select_button_index = 0
         self.state = "PHASE_SELECT"
 
     def select_phase_and_start_intro(
@@ -704,7 +724,7 @@ class AsteroidsGame:
             )
 
     # =========================================================================
-    # PROCESSAMENTO DE EVENTOS E NAVEGAÇÃO (TECLADO E MOUSE)
+    # PROCESSAMENTO DE EVENTOS E NAVEGAÇÃO (TECLADO E RATO)
     # =========================================================================
 
     def handle_events(self) -> None:
@@ -724,6 +744,20 @@ class AsteroidsGame:
                 pygame.MOUSEBUTTONDOWN
             ):
                 self._handle_game_over_mouse_events(event)
+                continue
+
+            if self.state == "PHASE_SELECT" and event.type in (
+                pygame.MOUSEMOTION,
+                pygame.MOUSEBUTTONDOWN
+            ):
+                self._handle_phase_select_mouse_events(event)
+                continue
+
+            if self.state == "HIGH_SCORES" and event.type in (
+                pygame.MOUSEMOTION,
+                pygame.MOUSEBUTTONDOWN
+            ):
+                self._handle_high_scores_mouse_events(event)
                 continue
 
             if self.state == "SHIP_CUSTOMIZATION" and event.type in (
@@ -805,8 +839,7 @@ class AsteroidsGame:
             elif action_key == "controls":
                 self.open_controls_screen()
             elif action_key == "ranking":
-                self._refresh_ranking_cache()
-                self.state = "HIGH_SCORES"
+                self.open_high_scores_screen("MENU")
             elif action_key == "credits":
                 self.open_credits_screen()
             elif action_key == "quit":
@@ -925,14 +958,34 @@ class AsteroidsGame:
             self.ui.notify(f"VOLUME DE IMPACTOS: {new_val}/10", COLOR_ORANGE, 1.4)
 
     def _handle_phase_select_events(self, event: pygame.event.Event) -> None:
-        if event.key in (pygame.K_LEFT, pygame.K_UP):
+        if event.key in (pygame.K_UP, pygame.K_DOWN, pygame.K_w, pygame.K_s, pygame.K_TAB):
+            self.phase_select_button_index = 1 - self.phase_select_button_index
+        elif event.key == pygame.K_LEFT:
             self.campaign_manager.move_selection(-1)
-        elif event.key in (pygame.K_RIGHT, pygame.K_DOWN):
+        elif event.key == pygame.K_RIGHT:
             self.campaign_manager.move_selection(1)
         elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
-            self.select_phase_and_start_intro()
+            if self.phase_select_button_index == 0:
+                self.select_phase_and_start_intro()
+            else:
+                self.return_to_lobby()
         elif event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE, pygame.K_m):
             self.return_to_lobby()
+
+    def _handle_phase_select_mouse_events(self, event: pygame.event.Event) -> None:
+        btn_rects = self.ui.get_phase_select_button_rects()
+        if event.type == pygame.MOUSEMOTION:
+            for idx, r in enumerate(btn_rects):
+                if r.collidepoint(event.pos):
+                    self.phase_select_button_index = idx
+                    break
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if btn_rects[0].collidepoint(event.pos):
+                self.phase_select_button_index = 0
+                self.select_phase_and_start_intro()
+            elif btn_rects[1].collidepoint(event.pos):
+                self.phase_select_button_index = 1
+                self.return_to_lobby()
 
     def _handle_story_intro_events(self, event: pygame.event.Event) -> None:
         if event.key in (pygame.K_RETURN, pygame.K_SPACE):
@@ -1124,9 +1177,7 @@ class AsteroidsGame:
         elif index == 1:
             self.open_shop_from_session()
         elif index == 2:
-            self._refresh_ranking_cache()
-            self.state = "HIGH_SCORES"
-            self._activate_lobby_music_if_needed()
+            self.open_high_scores_screen("GAME_OVER")
         elif index == 3:
             self.return_to_lobby()
         elif index == 4:
@@ -1168,8 +1219,20 @@ class AsteroidsGame:
         if event.key == pygame.K_TAB:
             self.ranking_only_active_save = not self.ranking_only_active_save
             self._refresh_ranking_cache()
-        elif event.key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_m):
-            self.return_to_lobby()
+        elif event.key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_BACKSPACE, pygame.K_m):
+            self.close_high_scores_screen()
+
+    def _handle_high_scores_mouse_events(self, event: pygame.event.Event) -> None:
+        back_rect = self.ui.get_high_scores_back_button_rect()
+        filter_rect = self.ui.get_high_scores_filter_button_rect()
+        if event.type == pygame.MOUSEMOTION:
+            self.high_scores_back_hovered = back_rect.collidepoint(event.pos)
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if back_rect.collidepoint(event.pos):
+                self.close_high_scores_screen()
+            elif filter_rect.collidepoint(event.pos):
+                self.ranking_only_active_save = not self.ranking_only_active_save
+                self._refresh_ranking_cache()
 
     # =========================================================================
     # TRANSIÇÕES DE CHEFE, CONQUISTAS E SIMULAÇÃO
@@ -1846,7 +1909,8 @@ class AsteroidsGame:
                 scene_surface,
                 self.campaign_manager.get_available_phases(),
                 self.campaign_manager.selected_phase_index,
-                self.save_manager.active_profile
+                self.save_manager.active_profile,
+                selected_button_index=self.phase_select_button_index
             )
 
         elif self.state == "STORY_INTRO":
@@ -1987,7 +2051,12 @@ class AsteroidsGame:
                 label = f"Apenas Save {p['slot_number']} ({p['player_name']})"
             else:
                 label = "Ranking Geral (Todos os Perfis)"
-            self.ui.draw_high_scores(scene_surface, self.top_scores_cache, label)
+            self.ui.draw_high_scores(
+                scene_surface,
+                self.top_scores_cache,
+                label,
+                back_button_hovered=self.high_scores_back_hovered
+            )
 
         if self.state in self.LOBBY_GROUP_STATES and self.previous_menu_state != "PAUSED":
             self.ui.draw_music_credit_modal(scene_surface, self.music_modal)

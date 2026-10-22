@@ -1156,62 +1156,201 @@ class UIManager:
     # MENU PRINCIPAL, CONFIGURAÇÃO E CONTROLES
     # =========================================================================
 
+    # =========================================================================
+    # MENU PRINCIPAL REFORMULADO (ESTILO ARCADE RETRÔ / TERMINAL SCI-FI)
+    # =========================================================================
+
+    @staticmethod
+    def get_main_menu_button_rects(num_options: int) -> List[pygame.Rect]:
+        """
+        Calcula os retângulos individuais dos botões do Menu Principal em uma
+        grade simétrica de 2 colunas dentro da janela (1000x850).
+        Se houver número ímpar de botões, o último botão ('Sair do Jogo') é
+        centralizado na linha inferior.
+        """
+        rects: List[pygame.Rect] = []
+        if num_options <= 0:
+            return rects
+
+        btn_w = 410
+        btn_h = 52
+        col_gap = 24
+        row_gap = 14
+
+        total_grid_w = btn_w * 2 + col_gap
+        left_x = (SCREEN_WIDTH - total_grid_w) // 2
+        right_x = left_x + btn_w + col_gap
+        start_y = 228
+
+        for idx in range(num_options):
+            row = idx // 2
+            col = idx % 2
+            y = start_y + row * (btn_h + row_gap)
+
+            # Se for o último item e o total for ímpar, centraliza na base do painel
+            if idx == num_options - 1 and (num_options % 2 == 1):
+                center_x = (SCREEN_WIDTH - btn_w) // 2
+                rects.append(pygame.Rect(center_x, y, btn_w, btn_h))
+            else:
+                x = left_x if col == 0 else right_x
+                rects.append(pygame.Rect(x, y, btn_w, btn_h))
+
+        return rects
+
     def draw_main_menu(
         self,
         surface: pygame.Surface,
         active_profile: Optional[Dict[str, Any]],
         selected_index: int,
-        options: List[str]
+        options: List[str],
+        pressed_index: Optional[int] = None
     ) -> None:
+        """
+        Renderiza o Menu Principal com estética de terminal de nave espacial /
+        arcade retrô, prévia da nave equipada e botões individuais interativos.
+        """
+        # 1. Cabeçalho Principal com moldura decorativa retrô
         title_surf = self.font_title.render("ASTEROIDS 2D", True, COLOR_CYAN)
-        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 58)))
+        title_rect = title_surf.get_rect(center=(SCREEN_WIDTH // 2, 42))
+        surface.blit(title_surf, title_rect)
 
-        box_rect = pygame.Rect(SCREEN_WIDTH // 2 - 350, 96, 700, 74)
-        pygame.draw.rect(surface, (18, 24, 42), box_rect, border_radius=8)
-        pygame.draw.rect(surface, COLOR_CYAN, box_rect, width=2, border_radius=8)
+        sub_header = self.font_small.render(
+            "★  TERMINAL TÁTICO DA FROTA — O CERCO DE PEDRA  ★",
+            True,
+            COLOR_GOLD
+        )
+        surface.blit(sub_header, sub_header.get_rect(center=(SCREEN_WIDTH // 2, 72)))
+
+        # 2. Painel de Status do Piloto Ativo (com prévia em pixel art da nave)
+        box_rect = pygame.Rect(SCREEN_WIDTH // 2 - 422, 92, 844, 86)
+        pygame.draw.rect(surface, (14, 20, 36), box_rect, border_radius=10)
+        pygame.draw.rect(surface, COLOR_CYAN, box_rect, width=2, border_radius=10)
+        self._draw_retro_corner_brackets(surface, box_rect, COLOR_GOLD, corner_len=12, thickness=2)
 
         if active_profile:
+            # Moldura de prévia da nave equipada à esquerda do painel
+            ship_box = pygame.Rect(box_rect.x + 16, box_rect.y + 11, 64, 64)
+            pygame.draw.rect(surface, (8, 11, 20), ship_box, border_radius=8)
+            pygame.draw.rect(surface, COLOR_GOLD, ship_box, width=1, border_radius=8)
+
+            ship_color_key = active_profile.get("ship_color", DEFAULT_SHIP_COLOR_KEY)
+            ship_surf = AssetManager.get_instance().get_ship_sprite(
+                ship_color_key, target_diameter=48
+            )
+            if ship_surf is not None:
+                surface.blit(ship_surf, ship_surf.get_rect(center=ship_box.center))
+
+            info_center_x = box_rect.x + 88 + (box_rect.width - 104) // 2
             p_text = (
-                f"SAVE {active_profile['slot_number']}: {active_profile['player_name']}  |  "
-                f"MOEDAS: {active_profile['coins']}  |  RECORDE: {active_profile['high_score']} pts"
+                f"PILOTO ATIVO: Save {active_profile['slot_number']} ({active_profile['player_name']})   |   "
+                f"MOEDAS: {active_profile['coins']}   |   RECORDE: {active_profile['high_score']} pts"
             )
             u_text = (
-                f"Conquistas: {active_profile.get('achievements_count', 0)}/20  |  "
-                f"Fragmentos: {active_profile.get('fragments_count', 0)}/5  |  "
+                f"Conquistas: {active_profile.get('achievements_count', 0)}/20   |   "
+                f"Fragmentos: {active_profile.get('fragments_count', 0)}/5   |   "
                 f"OVNIs Abatidos: {active_profile.get('total_ufos', 0)}"
             )
-            surface.blit(
-                self.font_hud.render(p_text, True, COLOR_GOLD),
-                self.font_hud.render(p_text, True, COLOR_GOLD).get_rect(center=(SCREEN_WIDTH // 2, 118))
-            )
-            surface.blit(
-                self.font_small.render(u_text, True, COLOR_GRAY),
-                self.font_small.render(u_text, True, COLOR_GRAY).get_rect(center=(SCREEN_WIDTH // 2, 146))
-            )
+            p_surf = self.font_hud.render(p_text, True, COLOR_GOLD)
+            u_surf = self.font_small.render(u_text, True, COLOR_WHITE)
+            surface.blit(p_surf, p_surf.get_rect(center=(info_center_x, box_rect.y + 28)))
+            surface.blit(u_surf, u_surf.get_rect(center=(info_center_x, box_rect.y + 58)))
         else:
-            empty_msg = "NENHUM SAVE SELECIONADO — Acesse 'Selecionar Save' para criar um perfil"
-            surface.blit(
-                self.font_body.render(empty_msg, True, COLOR_YELLOW),
-                self.font_body.render(empty_msg, True, COLOR_YELLOW).get_rect(center=(SCREEN_WIDTH // 2, 132))
+            empty_msg = "NENHUM SAVE SELECIONADO — Clique em 'Selecionar Save' para criar ou carregar um perfil"
+            e_surf = self.font_body.render(empty_msg, True, COLOR_YELLOW)
+            surface.blit(e_surf, e_surf.get_rect(center=box_rect.center))
+
+        # 3. Painel emoldurado do Terminal de Navegação + Botões Individuais
+        num_opts = len(options)
+        btn_rects = self.get_main_menu_button_rects(num_opts)
+        if btn_rects:
+            grid_top = btn_rects[0].top - 22
+            grid_bottom = btn_rects[-1].bottom + 20
+            terminal_frame = pygame.Rect(
+                SCREEN_WIDTH // 2 - 444,
+                grid_top,
+                888,
+                grid_bottom - grid_top
+            )
+            pygame.draw.rect(surface, (10, 14, 26), terminal_frame, border_radius=12)
+            pygame.draw.rect(surface, (36, 52, 82), terminal_frame, width=2, border_radius=12)
+            self._draw_retro_corner_brackets(
+                surface, terminal_frame, COLOR_CYAN, corner_len=16, thickness=2
             )
 
-        step_y = 44 if len(options) <= 9 else 40
-        start_y = 200
-        for idx, text in enumerate(options):
+        for idx, raw_label in enumerate(options):
+            b_rect = btn_rects[idx]
             is_sel = idx == selected_index
-            color = COLOR_GREEN if is_sel else COLOR_WHITE
-            prefix = ">> " if is_sel else "   "
-            opt_surf = self.font_subtitle.render(f"{prefix}{text}", True, color)
-            surface.blit(
-                opt_surf, opt_surf.get_rect(center=(SCREEN_WIDTH // 2, start_y + idx * step_y))
+            is_pressed = pressed_index == idx
+
+            # Limpa eventual numeração "1. " caso venha prefixada para exibir badge próprio
+            clean_label = raw_label.split(". ", 1)[1] if ". " in raw_label[:4] else raw_label
+            is_exit_btn = "Sair" in clean_label
+            is_primary_btn = idx == 0 or "Continuar Save" in clean_label
+
+            if is_pressed:
+                bg_col = (44, 78, 62) if not is_exit_btn else (75, 24, 34)
+                border_col = COLOR_WHITE
+                txt_col = COLOR_WHITE
+                accent_col = COLOR_GOLD
+                draw_rect = b_rect.move(0, 2)
+            elif is_sel:
+                if is_exit_btn:
+                    bg_col = (48, 18, 28)
+                    border_col = COLOR_RED
+                    txt_col = COLOR_RED
+                    accent_col = COLOR_RED
+                elif is_primary_btn:
+                    bg_col = (20, 48, 38)
+                    border_col = COLOR_GREEN
+                    txt_col = COLOR_GREEN
+                    accent_col = COLOR_GREEN
+                else:
+                    bg_col = (24, 36, 62)
+                    border_col = COLOR_GOLD
+                    txt_col = COLOR_YELLOW
+                    accent_col = COLOR_GOLD
+                draw_rect = b_rect
+            else:
+                bg_col = (16, 22, 38) if not is_exit_btn else (24, 14, 22)
+                border_col = (46, 60, 88) if not is_exit_btn else (80, 32, 42)
+                txt_col = COLOR_WHITE if not is_exit_btn else (235, 165, 165)
+                accent_col = COLOR_CYAN if is_primary_btn else (65, 80, 110)
+                draw_rect = b_rect
+
+            # Sombra discreta em pixel art sob o botão
+            shadow_rect = b_rect.move(0, 3)
+            pygame.draw.rect(surface, (5, 7, 14), shadow_rect, border_radius=8)
+
+            # Corpo e borda do botão
+            pygame.draw.rect(surface, bg_col, draw_rect, border_radius=8)
+            pygame.draw.rect(
+                surface,
+                border_col,
+                draw_rect,
+                width=2 if is_sel else 1,
+                border_radius=8
             )
 
-        footer = "Use [SETAS CIMA/BAIXO] para navegar e [ENTER] para confirmar"
-        surface.blit(
-            self.font_small.render(footer, True, COLOR_GRAY),
-            self.font_small.render(footer, True, COLOR_GRAY).get_rect(center=(SCREEN_WIDTH // 2, 775))
+            # Barra luminosa lateral esquerda estilo terminal sci-fi
+            led_rect = pygame.Rect(draw_rect.x + 8, draw_rect.y + 10, 5, draw_rect.height - 20)
+            pygame.draw.rect(surface, accent_col, led_rect, border_radius=2)
+
+            # Rótulo centralizado com verificação automática de largura
+            display_str = f">>  {clean_label}  <<" if is_sel else clean_label
+            lbl_surf = self.font_subtitle.render(display_str, True, txt_col)
+            if lbl_surf.get_width() > draw_rect.width - 36:
+                lbl_surf = self.font_hud.render(display_str, True, txt_col)
+
+            surface.blit(lbl_surf, lbl_surf.get_rect(center=draw_rect.center))
+
+        # 4. Rodapé de comandos e versão
+        footer = (
+            "[SETAS / WASD / MOUSE] Navegar pelos Módulos   |   "
+            "[ENTER / CLIQUE] Acessar Seção"
         )
-        self.draw_notifications(surface, start_y=715)
+        f_surf = self.font_small.render(footer, True, COLOR_GRAY)
+        surface.blit(f_surf, f_surf.get_rect(center=(SCREEN_WIDTH // 2, 795)))
+        self.draw_notifications(surface, start_y=735)
 
     def draw_controls_screen(self, surface: pygame.Surface) -> None:
         title_surf = self.font_title.render("COMO JOGAR — CONTROLES E TÁTICAS", True, COLOR_CYAN)

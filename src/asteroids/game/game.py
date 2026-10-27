@@ -1,7 +1,7 @@
 """
 Controlador principal de estados, simulação, áudio, conquistas, fragmentos
 narrativos, personalização de nave, modal de pausa, modal de fim de jogo,
-rankings e renderização (game.py).
+rankings, controles híbridos Teclado + Mouse e renderização (game.py).
 """
 
 import math
@@ -171,6 +171,7 @@ class AsteroidsGame:
         self.game_over_cursor_index = 0
         self.ship_color_cursor_index = 0
         self.audio_cursor_index = 0
+        self.audio_dragging_row: Optional[int] = None
         self.slot_cursor_index = 0
         self.confirm_delete_slot: Optional[int] = None
         self.create_target_slot: int = 1
@@ -179,6 +180,10 @@ class AsteroidsGame:
         self.ranking_only_active_save: bool = False
         self.high_scores_origin_state: str = "MENU"
         self.high_scores_back_hovered: bool = True
+
+        # Controle híbrido de voo pelo Mouse durante a partida
+        self.mouse_flight_active: bool = False
+        self.mouse_target_pos: Tuple[float, float] = (SCREEN_WIDTH / 2.0, SCREEN_HEIGHT / 2.0)
 
         # Estados da seção "Fragmentos & Conquistas"
         self.collection_tab: int = 0
@@ -310,6 +315,8 @@ class AsteroidsGame:
         self.shop_opened_from_session = False
         self.reading_fragment = None
         self.menu_pressed_index = None
+        self.audio_dragging_row = None
+        self.mouse_flight_active = False
         if self.save_manager.has_active_save():
             save_id = int(self.save_manager.active_profile["id"])
             unlocked_sync = self.achievement_system.sync_save_state(save_id)
@@ -398,6 +405,7 @@ class AsteroidsGame:
     def open_audio_settings_screen(self, origin_state: str = "MENU") -> None:
         self.previous_menu_state = origin_state
         self.audio_cursor_index = 0
+        self.audio_dragging_row = None
         self.state = "AUDIO_SETTINGS"
 
     def close_audio_settings_screen(self) -> None:
@@ -405,6 +413,7 @@ class AsteroidsGame:
         Retorna da tela de áudio ao estado anterior ('MENU' ou 'PAUSED').
         Se veio do modal de pausa, mantém o jogo pausado sem retomar a simulação.
         """
+        self.audio_dragging_row = None
         self.state = self.previous_menu_state
         if self.state == "PAUSED":
             self.audio_manager.pause_music()
@@ -414,12 +423,14 @@ class AsteroidsGame:
         if self.state in self.ACTIVE_SIMULATION_STATES:
             self.state_before_pause = self.state
             self.pause_cursor_index = 0
+            self.mouse_flight_active = False
             self.state = "PAUSED"
             self.audio_manager.pause_music()
 
     def resume_gameplay_from_pause(self) -> None:
         """Fecha o modal de pausa e retoma a simulação exatamente de onde parou."""
         if self.state == "PAUSED":
+            self.mouse_flight_active = False
             self.state = self.state_before_pause
             self.audio_manager.resume_music()
 
@@ -510,6 +521,10 @@ class AsteroidsGame:
             extra_life_units=extra_life_units,
             ship_color=ship_color
         )
+        # Inicia o modo de voo sem movimento brusco até o jogador mover o mouse
+        self.mouse_flight_active = False
+        self.mouse_target_pos = (self.player.pos.x, self.player.pos.y)
+
         self.asteroids_group.empty()
         self.projectiles_group.empty()
         self.ufos_group.empty()
@@ -735,47 +750,43 @@ class AsteroidsGame:
             if event.type == pygame.QUIT:
                 self.quit_game()
 
-            if self.state == "MENU" and event.type in (
+            # Despacho de eventos de Mouse por estado
+            if event.type in (
                 pygame.MOUSEMOTION,
                 pygame.MOUSEBUTTONDOWN,
-                pygame.MOUSEBUTTONUP
+                pygame.MOUSEBUTTONUP,
+                pygame.MOUSEWHEEL
             ):
-                self._handle_menu_mouse_events(event)
-                continue
-
-            if self.state == "PAUSED" and event.type in (
-                pygame.MOUSEMOTION,
-                pygame.MOUSEBUTTONDOWN
-            ):
-                self._handle_paused_mouse_events(event)
-                continue
-
-            if self.state == "GAME_OVER" and event.type in (
-                pygame.MOUSEMOTION,
-                pygame.MOUSEBUTTONDOWN
-            ):
-                self._handle_game_over_mouse_events(event)
-                continue
-
-            if self.state == "PHASE_SELECT" and event.type in (
-                pygame.MOUSEMOTION,
-                pygame.MOUSEBUTTONDOWN
-            ):
-                self._handle_phase_select_mouse_events(event)
-                continue
-
-            if self.state == "HIGH_SCORES" and event.type in (
-                pygame.MOUSEMOTION,
-                pygame.MOUSEBUTTONDOWN
-            ):
-                self._handle_high_scores_mouse_events(event)
-                continue
-
-            if self.state == "SHIP_CUSTOMIZATION" and event.type in (
-                pygame.MOUSEMOTION,
-                pygame.MOUSEBUTTONDOWN
-            ):
-                self._handle_ship_customization_mouse_events(event)
+                if self.state == "MENU":
+                    self._handle_menu_mouse_events(event)
+                elif self.state in self.ACTIVE_SIMULATION_STATES:
+                    self._handle_active_gameplay_mouse_events(event)
+                elif self.state == "PAUSED":
+                    self._handle_paused_mouse_events(event)
+                elif self.state == "GAME_OVER":
+                    self._handle_game_over_mouse_events(event)
+                elif self.state == "PHASE_SELECT":
+                    self._handle_phase_select_mouse_events(event)
+                elif self.state == "STORY_INTRO":
+                    self._handle_story_intro_mouse_events(event)
+                elif self.state == "AUDIO_SETTINGS":
+                    self._handle_audio_settings_mouse_events(event)
+                elif self.state == "SAVE_SLOTS":
+                    self._handle_save_slots_mouse_events(event)
+                elif self.state == "CREATE_SAVE":
+                    self._handle_create_save_mouse_events(event)
+                elif self.state == "SHOP":
+                    self._handle_shop_mouse_events(event)
+                elif self.state == "COLLECTION":
+                    self._handle_collection_mouse_events(event)
+                elif self.state == "HIGH_SCORES":
+                    self._handle_high_scores_mouse_events(event)
+                elif self.state == "SHIP_CUSTOMIZATION":
+                    self._handle_ship_customization_mouse_events(event)
+                elif self.state == "CONTROLS":
+                    self._handle_controls_mouse_events(event)
+                elif self.state == "CREDITS":
+                    self._handle_credits_mouse_events(event)
                 continue
 
             if event.type != pygame.KEYDOWN:
@@ -843,6 +854,58 @@ class AsteroidsGame:
         elif action_key == "quit":
             self.quit_game()
 
+    @staticmethod
+    def _navigate_two_column_grid(current_index: int, total_items: int, direction: str) -> int:
+        """
+        Navega de forma previsível em uma grade de 2 colunas (onde, se total_items for
+        ímpar, o último item fica centralizado na última linha):
+        - 'up': sobe exatamente 1 linha na mesma coluna (com wrap suave para a base).
+        - 'down': desce exatamente 1 linha na mesma coluna (ou vai para o último item
+          centralizado se estiver na penúltima linha).
+        - 'left' / 'right': alterna entre as 2 colunas da mesma linha.
+        """
+        if total_items <= 1:
+            return 0
+
+        current_index = max(0, min(current_index, total_items - 1))
+        has_odd_last = (total_items % 2) == 1
+        last_idx = total_items - 1
+
+        if direction == "left":
+            if has_odd_last and current_index == last_idx:
+                return max(0, last_idx - 2)
+            if current_index % 2 == 1:
+                return current_index - 1
+            return min(last_idx, current_index + 1)
+
+        if direction == "right":
+            if has_odd_last and current_index == last_idx:
+                return max(0, last_idx - 1)
+            if current_index % 2 == 0:
+                return min(last_idx, current_index + 1)
+            return current_index - 1
+
+        if direction == "down":
+            if current_index + 2 < total_items:
+                return current_index + 2
+            if has_odd_last and current_index == last_idx - 1:
+                return last_idx
+            col = current_index % 2
+            return min(col, last_idx)
+
+        if direction == "up":
+            if has_odd_last and current_index == last_idx:
+                return max(0, last_idx - 2)
+            if current_index - 2 >= 0:
+                return current_index - 2
+            col = current_index % 2
+            if has_odd_last:
+                return last_idx
+            candidate = (total_items - 2) + col
+            return max(0, min(candidate, last_idx))
+
+        return current_index
+
     def _handle_menu_events(self, event: pygame.event.Event) -> None:
         menu_items = self.get_main_menu_items()
         total_opts = len(menu_items)
@@ -850,13 +913,21 @@ class AsteroidsGame:
         self.menu_pressed_index = None
 
         if event.key in (pygame.K_UP, pygame.K_w):
-            self.menu_index = (self.menu_index - 1) % total_opts
+            self.menu_index = self._navigate_two_column_grid(
+                self.menu_index, total_opts, "up"
+            )
         elif event.key in (pygame.K_DOWN, pygame.K_s):
-            self.menu_index = (self.menu_index + 1) % total_opts
+            self.menu_index = self._navigate_two_column_grid(
+                self.menu_index, total_opts, "down"
+            )
         elif event.key in (pygame.K_LEFT, pygame.K_a):
-            self.menu_index = (self.menu_index - 1) % total_opts
+            self.menu_index = self._navigate_two_column_grid(
+                self.menu_index, total_opts, "left"
+            )
         elif event.key in (pygame.K_RIGHT, pygame.K_d):
-            self.menu_index = (self.menu_index + 1) % total_opts
+            self.menu_index = self._navigate_two_column_grid(
+                self.menu_index, total_opts, "right"
+            )
         elif event.key in (pygame.K_c, pygame.K_F1):
             self.open_controls_screen()
         elif event.key == pygame.K_v:
@@ -903,31 +974,33 @@ class AsteroidsGame:
 
     def _handle_ship_customization_events(self, event: pygame.event.Event) -> None:
         total = len(SHIP_COLOR_OPTIONS)
-        if event.key in (pygame.K_LEFT, pygame.K_a, pygame.K_UP):
+        if event.key in (pygame.K_LEFT, pygame.K_a, pygame.K_UP, pygame.K_w):
             self.ship_color_cursor_index = (self.ship_color_cursor_index - 1) % total
-        elif event.key in (pygame.K_RIGHT, pygame.K_d, pygame.K_DOWN):
+        elif event.key in (pygame.K_RIGHT, pygame.K_d, pygame.K_DOWN, pygame.K_s):
             self.ship_color_cursor_index = (self.ship_color_cursor_index + 1) % total
         elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
             self._confirm_selected_ship_color()
+            self.close_ship_customization_screen()
         elif event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE, pygame.K_m):
             self.close_ship_customization_screen()
 
     def _handle_ship_customization_mouse_events(self, event: pygame.event.Event) -> None:
         rects = self.ui.get_ship_color_card_rects()
+        back_btn = self.ui.get_ship_customization_back_button_rect()
         if event.type == pygame.MOUSEMOTION:
             for idx, r in enumerate(rects):
                 if r.collidepoint(event.pos):
                     self.ship_color_cursor_index = idx
                     break
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if back_btn.collidepoint(event.pos):
+                self.close_ship_customization_screen()
+                return
             for idx, r in enumerate(rects):
                 if r.collidepoint(event.pos):
                     self.ship_color_cursor_index = idx
                     self._confirm_selected_ship_color()
                     return
-            back_btn = pygame.Rect(SCREEN_WIDTH // 2 - 260, 650, 520, 48)
-            if back_btn.collidepoint(event.pos):
-                self.close_ship_customization_screen()
 
     def _handle_collection_events(self, event: pygame.event.Event) -> None:
         if not self.save_manager.has_active_save():
@@ -945,14 +1018,14 @@ class AsteroidsGame:
         current_list = ach_list if self.collection_tab == 0 else frag_list
         max_len = max(1, len(current_list))
 
-        if event.key in (pygame.K_TAB, pygame.K_LEFT, pygame.K_RIGHT):
+        if event.key in (pygame.K_TAB, pygame.K_LEFT, pygame.K_RIGHT, pygame.K_a, pygame.K_d):
             self.collection_tab = 1 - self.collection_tab
             self.collection_cursor_index = 0
-        elif event.key == pygame.K_UP:
+        elif event.key in (pygame.K_UP, pygame.K_w):
             self.collection_cursor_index = (self.collection_cursor_index - 1) % max_len
-        elif event.key == pygame.K_DOWN:
+        elif event.key in (pygame.K_DOWN, pygame.K_s):
             self.collection_cursor_index = (self.collection_cursor_index + 1) % max_len
-        elif event.key == pygame.K_RETURN and self.collection_tab == 1:
+        elif event.key in (pygame.K_RETURN, pygame.K_SPACE) and self.collection_tab == 1:
             selected_frag = frag_list[self.collection_cursor_index]
             if selected_frag["is_collected"]:
                 self.reading_fragment = selected_frag
@@ -965,24 +1038,195 @@ class AsteroidsGame:
         elif event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE, pygame.K_m):
             self.return_to_lobby()
 
+    def _handle_collection_mouse_events(self, event: pygame.event.Event) -> None:
+        if not self.save_manager.has_active_save():
+            return
+
+        back_btn = self.ui.get_collection_back_button_rect()
+        if self.reading_fragment is not None:
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3):
+                modal = pygame.Rect(80, 140, SCREEN_WIDTH - 160, 520)
+                close_btn = pygame.Rect(SCREEN_WIDTH // 2 - 160, modal.bottom - 64, 320, 44)
+                if close_btn.collidepoint(event.pos) or not modal.collidepoint(event.pos):
+                    self.reading_fragment = None
+            return
+
+        save_id = int(self.save_manager.active_profile["id"])
+        ach_list = self.achievement_system.get_achievements_view_for_save(save_id)
+        frag_list = self.achievement_system.get_fragments_view_for_save(save_id)
+        current_list = ach_list if self.collection_tab == 0 else frag_list
+        total_items = max(1, len(current_list))
+
+        if event.type == pygame.MOUSEWHEEL:
+            self.collection_cursor_index = (self.collection_cursor_index - event.y) % total_items
+            return
+
+        tab0_rect = pygame.Rect(SCREEN_WIDTH // 2 - 290, 104, 275, 38)
+        tab1_rect = pygame.Rect(SCREEN_WIDTH // 2 + 15, 104, 275, 38)
+
+        max_visible = 5
+        start_idx = (
+            max(0, min(self.collection_cursor_index - 2, max(0, total_items - max_visible)))
+            if self.collection_tab == 0
+            else 0
+        )
+        visible_count = min(max_visible, total_items - start_idx)
+
+        if event.type == pygame.MOUSEMOTION:
+            for render_slot in range(visible_count):
+                card = pygame.Rect(70, 156 + render_slot * 108, SCREEN_WIDTH - 140, 96)
+                if card.collidepoint(event.pos):
+                    self.collection_cursor_index = start_idx + render_slot
+                    break
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if back_btn.collidepoint(event.pos):
+                self.return_to_lobby()
+                return
+            if tab0_rect.collidepoint(event.pos):
+                self.collection_tab = 0
+                self.collection_cursor_index = 0
+                return
+            if tab1_rect.collidepoint(event.pos):
+                self.collection_tab = 1
+                self.collection_cursor_index = 0
+                return
+
+            for render_slot in range(visible_count):
+                card = pygame.Rect(70, 156 + render_slot * 108, SCREEN_WIDTH - 140, 96)
+                if card.collidepoint(event.pos):
+                    actual_idx = start_idx + render_slot
+                    self.collection_cursor_index = actual_idx
+                    if self.collection_tab == 1:
+                        selected_frag = frag_list[actual_idx]
+                        if selected_frag["is_collected"]:
+                            self.reading_fragment = selected_frag
+                        else:
+                            self.ui.notify(
+                                "Fragmento ainda desconhecido! Continue explorando o Setor Órion.",
+                                COLOR_YELLOW,
+                                2.0
+                            )
+                    return
+
     def _handle_credits_events(self, event: pygame.event.Event) -> None:
-        if event.key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_BACKSPACE, pygame.K_m):
+        if event.key in (
+            pygame.K_ESCAPE,
+            pygame.K_RETURN,
+            pygame.K_SPACE,
+            pygame.K_BACKSPACE,
+            pygame.K_m
+        ):
             self.close_credits_screen()
 
+    def _handle_credits_mouse_events(self, event: pygame.event.Event) -> None:
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            btn_rect = pygame.Rect(SCREEN_WIDTH // 2 - 250, 650, 500, 48)
+            if btn_rect.collidepoint(event.pos):
+                self.close_credits_screen()
+
     def _handle_audio_settings_events(self, event: pygame.event.Event) -> None:
-        if event.key == pygame.K_UP:
+        if event.key in (pygame.K_UP, pygame.K_w):
             self.audio_cursor_index = (self.audio_cursor_index - 1) % 4
-        elif event.key == pygame.K_DOWN:
+        elif event.key in (pygame.K_DOWN, pygame.K_s):
             self.audio_cursor_index = (self.audio_cursor_index + 1) % 4
         elif event.key in (pygame.K_LEFT, pygame.K_a, pygame.K_MINUS):
-            self._adjust_selected_audio_control(-1)
+            if self.audio_cursor_index < 3:
+                self._adjust_selected_audio_control(-1)
         elif event.key in (pygame.K_RIGHT, pygame.K_d, pygame.K_PLUS, pygame.K_EQUALS):
-            self._adjust_selected_audio_control(1)
-        elif event.key == pygame.K_RETURN:
+            if self.audio_cursor_index < 3:
+                self._adjust_selected_audio_control(1)
+        elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
             if self.audio_cursor_index == 3:
                 self.close_audio_settings_screen()
         elif event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
             self.close_audio_settings_screen()
+
+    def _set_audio_row_volume_level(
+        self, row_idx: int, new_level: int, play_feedback: bool = True
+    ) -> None:
+        clamped = max(0, min(10, int(new_level)))
+        if row_idx == 0:
+            if clamped != self.audio_settings.music_volume or play_feedback:
+                val = self.audio_manager.set_music_volume_level(clamped)
+                if play_feedback:
+                    self.ui.notify(f"VOLUME DE MÚSICA: {val}/10", COLOR_CYAN, 1.2)
+        elif row_idx == 1:
+            changed = clamped != self.audio_settings.shot_volume
+            val = self.audio_manager.set_shot_volume_level(clamped)
+            if play_feedback and changed:
+                self.sfx.play_laser()
+                self.ui.notify(f"VOLUME DE TIROS: {val}/10", COLOR_YELLOW, 1.2)
+        elif row_idx == 2:
+            changed = clamped != self.audio_settings.impact_volume
+            val = self.audio_manager.set_impact_volume_level(clamped)
+            if play_feedback and changed:
+                self.sfx.play_explosion()
+                self.ui.notify(f"VOLUME DE IMPACTOS: {val}/10", COLOR_ORANGE, 1.2)
+
+    def _handle_audio_settings_mouse_events(self, event: pygame.event.Event) -> None:
+        back_btn_rect = pygame.Rect(SCREEN_WIDTH // 2 - 250, 600, 500, 52)
+        seg_w = 26
+        seg_gap = 6
+        total_bar_w = 10 * (seg_w + seg_gap)
+
+        if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            self.audio_dragging_row = None
+            return
+
+        if event.type == pygame.MOUSEMOTION:
+            if self.audio_dragging_row is not None:
+                row_idx = self.audio_dragging_row
+                card_x = 95
+                bar_start_x = card_x + 84
+                rel_x = event.pos[0] - bar_start_x
+                if rel_x <= 0:
+                    lvl = 0
+                else:
+                    lvl = min(10, int(math.ceil(rel_x / float(seg_w + seg_gap))))
+                self._set_audio_row_volume_level(row_idx, lvl, play_feedback=False)
+                return
+
+            if back_btn_rect.collidepoint(event.pos):
+                self.audio_cursor_index = 3
+                return
+
+            for idx in range(3):
+                card_rect = pygame.Rect(95, 160 + idx * 140, SCREEN_WIDTH - 190, 122)
+                if card_rect.collidepoint(event.pos):
+                    self.audio_cursor_index = idx
+                    break
+
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if back_btn_rect.collidepoint(event.pos):
+                self.audio_cursor_index = 3
+                self.close_audio_settings_screen()
+                return
+
+            for idx in range(3):
+                card_rect = pygame.Rect(95, 160 + idx * 140, SCREEN_WIDTH - 190, 122)
+                if not card_rect.collidepoint(event.pos):
+                    continue
+
+                self.audio_cursor_index = idx
+                minus_btn = pygame.Rect(card_rect.x + 24, card_rect.y + 52, 44, 28)
+                bar_start_x = card_rect.x + 84
+                plus_btn = pygame.Rect(
+                    bar_start_x + 10 * (seg_w + seg_gap) + 6, card_rect.y + 52, 44, 28
+                )
+                bar_hit_rect = pygame.Rect(bar_start_x - 8, card_rect.y + 46, total_bar_w + 12, 34)
+
+                if minus_btn.collidepoint(event.pos):
+                    self._adjust_selected_audio_control(-1)
+                    return
+                if plus_btn.collidepoint(event.pos):
+                    self._adjust_selected_audio_control(1)
+                    return
+                if bar_hit_rect.collidepoint(event.pos):
+                    self.audio_dragging_row = idx
+                    rel_x = event.pos[0] - bar_start_x
+                    lvl = 0 if rel_x <= 0 else min(10, int(math.ceil(rel_x / float(seg_w + seg_gap))))
+                    self._set_audio_row_volume_level(idx, lvl, play_feedback=True)
+                    return
 
     def _adjust_selected_audio_control(self, delta: int) -> None:
         if self.audio_cursor_index == 0:
@@ -1006,9 +1250,9 @@ class AsteroidsGame:
     def _handle_phase_select_events(self, event: pygame.event.Event) -> None:
         if event.key in (pygame.K_UP, pygame.K_DOWN, pygame.K_w, pygame.K_s, pygame.K_TAB):
             self.phase_select_button_index = 1 - self.phase_select_button_index
-        elif event.key == pygame.K_LEFT:
+        elif event.key in (pygame.K_LEFT, pygame.K_a):
             self.campaign_manager.move_selection(-1)
-        elif event.key == pygame.K_RIGHT:
+        elif event.key in (pygame.K_RIGHT, pygame.K_d):
             self.campaign_manager.move_selection(1)
         elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
             if self.phase_select_button_index == 0:
@@ -1034,27 +1278,48 @@ class AsteroidsGame:
                 self.return_to_lobby()
 
     def _handle_story_intro_events(self, event: pygame.event.Event) -> None:
-        if event.key in (pygame.K_RETURN, pygame.K_SPACE):
+        if event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_RIGHT, pygame.K_d):
             if self.story_intro.next_slide_or_finish():
                 self.start_new_game()
-        elif event.key in (pygame.K_BACKSPACE, pygame.K_LEFT):
+        elif event.key in (pygame.K_BACKSPACE, pygame.K_LEFT, pygame.K_a):
             self.story_intro.previous_slide()
         elif event.key == pygame.K_ESCAPE:
             if self.story_intro.skip_to_gameplay():
                 self.start_new_game()
 
+    def _handle_story_intro_mouse_events(self, event: pygame.event.Event) -> None:
+        if event.type == pygame.MOUSEBUTTONDOWN:
+            if event.button == 1:
+                if self.story_intro.next_slide_or_finish():
+                    self.start_new_game()
+            elif event.button == 3:
+                self.story_intro.previous_slide()
+
     def _handle_controls_events(self, event: pygame.event.Event) -> None:
-        if event.key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_BACKSPACE, pygame.K_c, pygame.K_m):
+        if event.key in (
+            pygame.K_ESCAPE,
+            pygame.K_RETURN,
+            pygame.K_SPACE,
+            pygame.K_BACKSPACE,
+            pygame.K_c,
+            pygame.K_m
+        ):
             self.close_controls_screen()
+
+    def _handle_controls_mouse_events(self, event: pygame.event.Event) -> None:
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            btn_rect = pygame.Rect(SCREEN_WIDTH // 2 - 260, 695, 520, 48)
+            if btn_rect.collidepoint(event.pos):
+                self.close_controls_screen()
 
     def _handle_save_slots_events(self, event: pygame.event.Event) -> None:
         if self.confirm_delete_slot is not None:
-            if event.key == pygame.K_s:
+            if event.key in (pygame.K_s, pygame.K_RETURN):
                 ok, msg = self.save_manager.delete_slot(self.confirm_delete_slot, confirmed=True)
                 self.player.set_ship_color(self._get_active_ship_color())
                 self.ui.notify(msg, COLOR_GREEN if ok else COLOR_RED)
                 self.confirm_delete_slot = None
-            elif event.key in (pygame.K_n, pygame.K_ESCAPE):
+            elif event.key in (pygame.K_n, pygame.K_ESCAPE, pygame.K_BACKSPACE):
                 self.confirm_delete_slot = None
                 self.ui.notify("Exclusão cancelada.", COLOR_CYAN)
             return
@@ -1063,11 +1328,11 @@ class AsteroidsGame:
         slots = self.save_manager.get_all_slots()
         current_slot_data = slots[self.slot_cursor_index]
 
-        if event.key == pygame.K_UP:
+        if event.key in (pygame.K_UP, pygame.K_w):
             self.slot_cursor_index = (self.slot_cursor_index - 1) % 3
-        elif event.key == pygame.K_DOWN:
+        elif event.key in (pygame.K_DOWN, pygame.K_s):
             self.slot_cursor_index = (self.slot_cursor_index + 1) % 3
-        elif event.key in (pygame.K_RETURN, pygame.K_c):
+        elif event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_c):
             if current_slot_data is None:
                 self._open_create_save_screen(slot_num)
             else:
@@ -1101,15 +1366,56 @@ class AsteroidsGame:
                 self.shop_opened_from_session = False
                 self.previous_menu_state = "SAVE_SLOTS"
                 self.state = "SHOP"
-        elif event.key == pygame.K_ESCAPE:
+        elif event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
             self.return_to_lobby()
 
+    def _handle_save_slots_mouse_events(self, event: pygame.event.Event) -> None:
+        back_btn = self.ui.get_save_slots_back_button_rect()
+        if self.confirm_delete_slot is not None:
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                modal = pygame.Rect(SCREEN_WIDTH // 2 - 280, WINDOW_HEIGHT // 2 - 115, 560, 230)
+                if not modal.collidepoint(event.pos):
+                    self.confirm_delete_slot = None
+                    self.ui.notify("Exclusão cancelada.", COLOR_CYAN)
+            return
+
+        slots = self.save_manager.get_all_slots()
+        if event.type == pygame.MOUSEMOTION:
+            if back_btn.collidepoint(event.pos):
+                return
+            for i in range(3):
+                card_rect = pygame.Rect(80, 112 + i * 186, SCREEN_WIDTH - 160, 166)
+                if card_rect.collidepoint(event.pos):
+                    self.slot_cursor_index = i
+                    break
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if back_btn.collidepoint(event.pos):
+                self.return_to_lobby()
+                return
+            for i in range(3):
+                card_rect = pygame.Rect(80, 112 + i * 186, SCREEN_WIDTH - 160, 166)
+                if card_rect.collidepoint(event.pos):
+                    self.slot_cursor_index = i
+                    slot_num = i + 1
+                    slot_data = slots[i]
+                    if slot_data is None:
+                        self._open_create_save_screen(slot_num)
+                    else:
+                        self.save_manager.select_slot(slot_num)
+                        self.player.set_ship_color(self._get_active_ship_color())
+                        self.achievement_system.reset_session_trackers()
+                        self.reading_fragment = None
+                        self.ui.notify(
+                            f"Save {slot_num} ({slot_data['player_name']}) selecionado!",
+                            COLOR_GREEN
+                        )
+                        self.return_to_lobby()
+                    return
+
     def _handle_create_save_events(self, event: pygame.event.Event) -> None:
-        if event.key == pygame.K_ESCAPE:
+        if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
             self.state = "SAVE_SLOTS" if self.save_manager.has_any_save() else "MENU"
-        elif event.key == pygame.K_BACKSPACE:
-            self.typed_profile_name = self.typed_profile_name[:-1]
-        elif event.key == pygame.K_RETURN:
+        elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
             ok, msg = self.save_manager.create_save(
                 self.create_target_slot, self.typed_profile_name
             )
@@ -1122,6 +1428,32 @@ class AsteroidsGame:
             if len(self.typed_profile_name) < 16 and event.unicode.isprintable():
                 self.typed_profile_name += event.unicode
 
+    def _handle_create_save_mouse_events(self, event: pygame.event.Event) -> None:
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            confirm_btn = pygame.Rect(SCREEN_WIDTH // 2 - 170, 415, 340, 48)
+            if confirm_btn.collidepoint(event.pos):
+                ok, msg = self.save_manager.create_save(
+                    self.create_target_slot, self.typed_profile_name
+                )
+                self.ui.notify(msg, COLOR_GREEN if ok else COLOR_RED)
+                if ok:
+                    self.player.set_ship_color(self._get_active_ship_color())
+                    self.achievement_system.reset_session_trackers()
+                    self.return_to_lobby()
+
+    def _buy_selected_shop_item(self, save_id: int, items: List[Dict[str, Any]]) -> None:
+        chosen = items[self.shop_cursor_index]
+        ok, msg = self.shop_manager.buy_upgrade(save_id, chosen["key"])
+        self.save_manager.refresh_active_profile()
+        if ok:
+            self.sfx.play_powerup()
+            self.ui.notify(msg, COLOR_GREEN)
+            unlocked_achs = self.achievement_system.check_shop_achievements(save_id)
+            self.save_manager.refresh_active_profile()
+            self._notify_unlocked_achievements(unlocked_achs)
+        else:
+            self.ui.notify(msg, COLOR_RED)
+
     def _handle_shop_events(self, event: pygame.event.Event) -> None:
         if not self.save_manager.has_active_save():
             self.return_to_lobby()
@@ -1130,37 +1462,93 @@ class AsteroidsGame:
         save_id = int(self.save_manager.active_profile["id"])
         items = self.shop_manager.get_store_items_for_save(save_id)
 
-        if event.key == pygame.K_UP:
+        if event.key in (pygame.K_UP, pygame.K_w):
             self.shop_cursor_index = (self.shop_cursor_index - 1) % len(items)
-        elif event.key == pygame.K_DOWN:
+        elif event.key in (pygame.K_DOWN, pygame.K_s):
             self.shop_cursor_index = (self.shop_cursor_index + 1) % len(items)
-        elif event.key == pygame.K_RETURN:
-            chosen = items[self.shop_cursor_index]
-            ok, msg = self.shop_manager.buy_upgrade(save_id, chosen["key"])
-            self.save_manager.refresh_active_profile()
-            if ok:
-                self.sfx.play_powerup()
-                self.ui.notify(msg, COLOR_GREEN)
-                unlocked_achs = self.achievement_system.check_shop_achievements(save_id)
-                self.save_manager.refresh_active_profile()
-                self._notify_unlocked_achievements(unlocked_achs)
-            else:
-                self.ui.notify(msg, COLOR_RED)
+        elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+            self._buy_selected_shop_item(save_id, items)
         elif event.key == pygame.K_r and self.shop_opened_from_session:
             self.resume_match_from_session_shop()
-        elif event.key in (pygame.K_ESCAPE, pygame.K_m):
+        elif event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE, pygame.K_m):
             if self.shop_opened_from_session:
                 self.state = "GAME_OVER"
             else:
                 self.return_to_lobby()
 
+    def _handle_shop_mouse_events(self, event: pygame.event.Event) -> None:
+        if not self.save_manager.has_active_save():
+            return
+
+        back_btn = self.ui.get_shop_back_button_rect()
+        save_id = int(self.save_manager.active_profile["id"])
+        items = self.shop_manager.get_store_items_for_save(save_id)
+        total_items = len(items)
+        max_visible = 5
+        start_idx = max(0, min(self.shop_cursor_index - 2, max(0, total_items - max_visible)))
+        visible_count = min(max_visible, total_items - start_idx)
+
+        if event.type == pygame.MOUSEWHEEL:
+            self.shop_cursor_index = (self.shop_cursor_index - event.y) % total_items
+            return
+
+        if event.type == pygame.MOUSEMOTION:
+            if back_btn.collidepoint(event.pos):
+                return
+            for render_slot in range(visible_count):
+                card = pygame.Rect(75, 118 + render_slot * 112, SCREEN_WIDTH - 150, 100)
+                if card.collidepoint(event.pos):
+                    self.shop_cursor_index = start_idx + render_slot
+                    break
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if back_btn.collidepoint(event.pos):
+                if self.shop_opened_from_session:
+                    self.state = "GAME_OVER"
+                else:
+                    self.return_to_lobby()
+                return
+
+            for render_slot in range(visible_count):
+                card = pygame.Rect(75, 118 + render_slot * 112, SCREEN_WIDTH - 150, 100)
+                if card.collidepoint(event.pos):
+                    self.shop_cursor_index = start_idx + render_slot
+                    self._buy_selected_shop_item(save_id, items)
+                    return
+
     def _handle_active_gameplay_events(self, event: pygame.event.Event) -> None:
         if event.key in (pygame.K_ESCAPE, pygame.K_p):
             self.pause_gameplay()
+        elif event.key in (
+            pygame.K_w, pygame.K_a, pygame.K_s, pygame.K_d,
+            pygame.K_UP, pygame.K_DOWN, pygame.K_LEFT, pygame.K_RIGHT
+        ):
+            self.mouse_flight_active = False
         elif event.key == pygame.K_SPACE and self.state != "BOSS_INTRO":
             self._fire_player_weapon()
         elif event.key == pygame.K_q and self.state in ("PLAYING", "BOSS_FIGHT"):
             self._try_trigger_sonic_power()
+
+    def _handle_active_gameplay_mouse_events(self, event: pygame.event.Event) -> None:
+        """
+        Processa movimentação e disparos da nave pelo mouse durante a partida ativa:
+        - Movimento do cursor na área de combate (y <= PLAYFIELD_HEIGHT) ativa a guia da nave.
+        - Botão esquerdo (1): disparo da arma principal.
+        - Botão direito (3): ativa o Poder Sônico.
+        """
+        if event.type == pygame.MOUSEMOTION:
+            mx, my = event.pos
+            if 0 <= my <= PLAYFIELD_HEIGHT:
+                self.mouse_target_pos = (float(mx), float(my))
+                self.mouse_flight_active = True
+        elif event.type == pygame.MOUSEBUTTONDOWN:
+            mx, my = event.pos
+            if 0 <= my <= PLAYFIELD_HEIGHT:
+                self.mouse_target_pos = (float(mx), float(my))
+                self.mouse_flight_active = True
+            if event.button == 1 and self.state != "BOSS_INTRO":
+                self._fire_player_weapon()
+            elif event.button == 3 and self.state in ("PLAYING", "BOSS_FIGHT"):
+                self._try_trigger_sonic_power()
 
     def _execute_pause_modal_action(self, index: int) -> None:
         """
@@ -1234,7 +1622,7 @@ class AsteroidsGame:
             self.game_over_cursor_index = (self.game_over_cursor_index - 1) % 5
         elif event.key in (pygame.K_DOWN, pygame.K_s):
             self.game_over_cursor_index = (self.game_over_cursor_index + 1) % 5
-        elif event.key == pygame.K_RETURN:
+        elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
             self._execute_game_over_action(self.game_over_cursor_index)
         elif event.key == pygame.K_r:
             self._execute_game_over_action(0)
@@ -1262,10 +1650,18 @@ class AsteroidsGame:
                     break
 
     def _handle_high_scores_events(self, event: pygame.event.Event) -> None:
-        if event.key == pygame.K_TAB:
+        if event.key in (pygame.K_TAB, pygame.K_LEFT, pygame.K_RIGHT, pygame.K_a, pygame.K_d):
             self.ranking_only_active_save = not self.ranking_only_active_save
             self._refresh_ranking_cache()
-        elif event.key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_BACKSPACE, pygame.K_m):
+        elif event.key in (pygame.K_UP, pygame.K_DOWN, pygame.K_w, pygame.K_s):
+            self.high_scores_back_hovered = True
+        elif event.key in (
+            pygame.K_ESCAPE,
+            pygame.K_RETURN,
+            pygame.K_SPACE,
+            pygame.K_BACKSPACE,
+            pygame.K_m
+        ):
             self.close_high_scores_screen()
 
     def _handle_high_scores_mouse_events(self, event: pygame.event.Event) -> None:
@@ -1380,10 +1776,16 @@ class AsteroidsGame:
 
         self.particles = [p for p in self.particles if p.update(dt)]
         keys = pygame.key.get_pressed()
+        mouse_buttons = pygame.mouse.get_pressed(3)
 
         if self.state == "BOSS_INTRO":
             if self.player.alive_status:
-                self.player.handle_Update(dt, keys)
+                self.player.handle_Update(
+                    dt,
+                    keys,
+                    mouse_target=self.mouse_target_pos,
+                    mouse_control_active=self.mouse_flight_active
+                )
             self.asteroids_group.update(dt)
             self.coins_group.update(dt)
             self.powerups_group.update(dt)
@@ -1396,11 +1798,17 @@ class AsteroidsGame:
                 self.state = "BOSS_FIGHT"
             return
 
-        if keys[pygame.K_SPACE] and self.player.alive_status:
+        # Disparo contínuo por Barra de Espaço ou Botão Esquerdo do Mouse
+        if (keys[pygame.K_SPACE] or mouse_buttons[0]) and self.player.alive_status:
             self._fire_player_weapon()
 
         if self.player.alive_status:
-            pixels_moved = self.player.handle_Update(dt, keys)
+            pixels_moved = self.player.handle_Update(
+                dt,
+                keys,
+                mouse_target=self.mouse_target_pos,
+                mouse_control_active=self.mouse_flight_active
+            )
             if self.state in ("PLAYING", "VICTORY"):
                 prev_dist_coins = self.scoring.coin_tracker.distance_coins
                 self.scoring.update_from_movement(pixels_moved, dt)
@@ -1686,7 +2094,6 @@ class AsteroidsGame:
             else None
         )
 
-        # Pré-filtra asteroides ativos uma única vez no frame
         live_asteroids = [
             a for a in self.asteroids_group
             if not getattr(a, "is_destroyed", False) and not getattr(a, "dissolving", False)
@@ -1857,6 +2264,7 @@ class AsteroidsGame:
 
     def _trigger_game_over(self) -> None:
         self.player.alive_status = False
+        self.mouse_flight_active = False
         self.sfx.play_explosion()
         self._spawn_explosion(
             self.player.pos, 38, [COLOR_RED, COLOR_ORANGE, COLOR_YELLOW, COLOR_WHITE]
@@ -1995,7 +2403,6 @@ class AsteroidsGame:
                 )
 
         elif self.state in (*self.ACTIVE_SIMULATION_STATES, "PAUSED", "GAME_OVER"):
-            # Restringe o desenho de entidades espaciais à área de combate (0..PLAYFIELD_HEIGHT)
             scene_surface.set_clip(pygame.Rect(0, 0, SCREEN_WIDTH, PLAYFIELD_HEIGHT))
 
             self.asteroids_group.draw(scene_surface)

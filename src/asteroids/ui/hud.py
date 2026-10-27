@@ -1,7 +1,7 @@
 """
 Módulo de Interface Gráfica (UI):
 Menu Principal Dinâmico, Seleção de Fases, Introdução Narrativa,
-Seção 'Fragmentos & Conquistas' (com Leitor de Fragmentos), Seção 'Configuração',
+Seção 'Fragmentos & Conquistas' (com Leitor de Fragmentos), Seção 'Configurações',
 Seção 'Personalizar Nave', Seção 'Créditos', Gerenciador de Saves, Loja,
 HUD com Footer Dedicado de Status, Modal de Pausa, Modal de Fim de Jogo e Notificações.
 """
@@ -9,7 +9,7 @@ HUD com Footer Dedicado de Status, Modal de Pausa, Modal de Fim de Jogo e Notifi
 from collections import deque
 import math
 import random
-from typing import List, Dict, Any, Optional, Deque
+from typing import List, Dict, Any, Optional, Deque, Tuple
 import pygame
 from asteroids.core.settings import (
     SCREEN_WIDTH,
@@ -59,7 +59,7 @@ class Notification:
 
 
 class UIManager:
-    """Gerencia fontes, fila de notificações e renderização de todas as telas."""
+    """Gerencia fontes, fila de notificações, botões padronizados e renderização de todas as telas."""
 
     MAX_SIMULTANEOUS_NOTIFICATIONS = 3
 
@@ -70,12 +70,12 @@ class UIManager:
         "Voltar ao Menu"
     ]
 
-    GAME_OVER_BUTTON_ITEMS = [
-        ("[ENTER / R]", "Jogar Novamente (Sem rever Slides)"),
-        ("[L]", "Abrir Loja de Melhorias (Mantém Sessão)"),
-        ("[H]", "Ver Ranking Top 10"),
-        ("[M]", "Encerrar Sessão e Voltar ao Menu"),
-        ("[ESC]", "Sair do Jogo")
+    GAME_OVER_BUTTON_LABELS = [
+        "Jogar Novamente",
+        "Loja de Melhorias",
+        "Rankings",
+        "Voltar ao Menu",
+        "Sair do Jogo"
     ]
 
     def __init__(self) -> None:
@@ -137,6 +137,10 @@ class UIManager:
             pygame.draw.rect(surface, notif.color, bg_rect, width=1, border_radius=4)
             surface.blit(banner_surf, banner_rect)
 
+    # =========================================================================
+    # COMPONENTES VISUAIS COMPARTILHADOS (MOLDURAS E BOTÕES PADRONIZADOS)
+    # =========================================================================
+
     @staticmethod
     def _draw_retro_corner_brackets(
         surface: pygame.Surface,
@@ -145,7 +149,7 @@ class UIManager:
         corner_len: int = 18,
         thickness: int = 3
     ) -> None:
-        """Desenha cantoneiras em pixel art nos 4 cantos de um modal espacial."""
+        """Desenha cantoneiras em pixel art nos 4 cantos de um painel ou modal."""
         for cx, cy, dx, dy in (
             (rect.left + 8, rect.top + 8, 1, 1),
             (rect.right - 8, rect.top + 8, -1, 1),
@@ -154,6 +158,111 @@ class UIManager:
         ):
             pygame.draw.line(surface, color, (cx, cy), (cx + dx * corner_len, cy), thickness)
             pygame.draw.line(surface, color, (cx, cy), (cx, cy + dy * corner_len), thickness)
+
+    def _render_fitted_text(
+        self,
+        text: str,
+        color: Tuple[int, int, int],
+        max_width: int,
+        preferred_font: Optional[pygame.font.Font] = None
+    ) -> pygame.Surface:
+        """
+        Renderiza um texto garantindo que nunca ultrapasse 'max_width',
+        reduzindo gradualmente a fonte apenas se necessário.
+        """
+        font_order = [
+            preferred_font or self.font_subtitle,
+            self.font_hud,
+            self.font_body,
+            self.font_small
+        ]
+        for font in font_order:
+            surf = font.render(text, True, color)
+            if surf.get_width() <= max_width:
+                return surf
+        return self.font_small.render(text, True, color)
+
+    def _draw_retro_button(
+        self,
+        surface: pygame.Surface,
+        rect: pygame.Rect,
+        label: str,
+        is_selected: bool = False,
+        is_pressed: bool = False,
+        variant: str = "default",
+        preferred_font: Optional[pygame.font.Font] = None
+    ) -> None:
+        """
+        Componente compartilhado para todos os botões interativos do jogo:
+        - Centraliza o texto horizontal e verticalmente com verificação de largura.
+        - Padroniza sombra pixel art, indicador lateral LED e estados normal/hover/pressed.
+        - Variantes: 'default', 'primary', 'danger'.
+        """
+        is_danger = variant == "danger"
+        is_primary = variant == "primary"
+
+        if is_pressed:
+            bg_col = (44, 78, 62) if not is_danger else (75, 24, 34)
+            border_col = COLOR_WHITE
+            txt_col = COLOR_WHITE
+            accent_col = COLOR_GOLD
+            draw_rect = rect.move(0, 2)
+        elif is_selected:
+            if is_danger:
+                bg_col = (48, 18, 28)
+                border_col = COLOR_RED
+                txt_col = COLOR_RED
+                accent_col = COLOR_RED
+            elif is_primary:
+                bg_col = (20, 50, 38)
+                border_col = COLOR_GREEN
+                txt_col = COLOR_GREEN
+                accent_col = COLOR_GREEN
+            else:
+                bg_col = (24, 36, 62)
+                border_col = COLOR_GOLD
+                txt_col = COLOR_YELLOW
+                accent_col = COLOR_GOLD
+            draw_rect = rect
+        else:
+            bg_col = (16, 22, 38) if not is_danger else (24, 14, 22)
+            border_col = (46, 60, 88) if not is_danger else (80, 32, 42)
+            txt_col = (
+                COLOR_GREEN
+                if is_primary
+                else (COLOR_WHITE if not is_danger else (235, 165, 165))
+            )
+            accent_col = COLOR_CYAN if is_primary else (65, 80, 110)
+            draw_rect = rect
+
+        shadow_rect = rect.move(0, 3)
+        pygame.draw.rect(surface, (5, 7, 14), shadow_rect, border_radius=8)
+        pygame.draw.rect(surface, bg_col, draw_rect, border_radius=8)
+        pygame.draw.rect(
+            surface,
+            border_col,
+            draw_rect,
+            width=2 if is_selected else 1,
+            border_radius=8
+        )
+
+        led_h = max(12, draw_rect.height - 18)
+        led_rect = pygame.Rect(
+            draw_rect.x + 8,
+            draw_rect.centery - led_h // 2,
+            5,
+            led_h
+        )
+        pygame.draw.rect(surface, accent_col, led_rect, border_radius=2)
+
+        display_str = f">>  {label}  <<" if is_selected else label
+        lbl_surf = self._render_fitted_text(
+            display_str,
+            txt_col,
+            max_width=draw_rect.width - 36,
+            preferred_font=preferred_font or self.font_subtitle
+        )
+        surface.blit(lbl_surf, lbl_surf.get_rect(center=draw_rect.center))
 
     # =========================================================================
     # SEÇÃO: PERSONALIZAR NAVE (5 CORES EM PIXEL ART)
@@ -167,10 +276,14 @@ class UIManager:
         gap = 16
         total_w = len(SHIP_COLOR_OPTIONS) * card_w + (len(SHIP_COLOR_OPTIONS) - 1) * gap
         start_x = (SCREEN_WIDTH - total_w) // 2
-        y = 210
+        y = 205
         for idx in range(len(SHIP_COLOR_OPTIONS)):
             rects.append(pygame.Rect(start_x + idx * (card_w + gap), y, card_w, card_h))
         return rects
+
+    @staticmethod
+    def get_ship_customization_back_button_rect() -> pygame.Rect:
+        return pygame.Rect(SCREEN_WIDTH // 2 - 160, 650, 320, 48)
 
     def draw_ship_customization_screen(
         self,
@@ -179,14 +292,14 @@ class UIManager:
         selected_index: int
     ) -> None:
         title_surf = self.font_title.render("HANGAR — PERSONALIZAR NAVE", True, COLOR_CYAN)
-        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 68)))
+        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 62)))
 
         sub_surf = self.font_body.render(
             "Escolha a pintura do seu caça espacial (exclusiva por Slot de Save):",
             True,
             COLOR_GRAY
         )
-        surface.blit(sub_surf, sub_surf.get_rect(center=(SCREEN_WIDTH // 2, 114)))
+        surface.blit(sub_surf, sub_surf.get_rect(center=(SCREEN_WIDTH // 2, 108)))
 
         equipped_key = (
             active_profile.get("ship_color", DEFAULT_SHIP_COLOR_KEY)
@@ -199,7 +312,7 @@ class UIManager:
                 f"SAVE ATIVO: Slot {active_profile['slot_number']} ({active_profile['player_name']})"
             )
             p_surf = self.font_hud.render(prof_txt, True, COLOR_GOLD)
-            surface.blit(p_surf, p_surf.get_rect(center=(SCREEN_WIDTH // 2, 154)))
+            surface.blit(p_surf, p_surf.get_rect(center=(SCREEN_WIDTH // 2, 148)))
 
         assets = AssetManager.get_instance()
         card_rects = self.get_ship_color_card_rects()
@@ -239,10 +352,10 @@ class UIManager:
                 )
 
             if is_equipped:
-                st_txt = "[ EQUIPADA ]"
+                st_txt = "EQUIPADA"
                 st_col = COLOR_GREEN
             elif is_cursor:
-                st_txt = "[ ENTER: USAR ]"
+                st_txt = "EQUIPAR COR"
                 st_col = COLOR_YELLOW
             else:
                 st_txt = "DISPONÍVEL"
@@ -251,42 +364,41 @@ class UIManager:
             st_surf = self.font_small.render(st_txt, True, st_col)
             surface.blit(st_surf, st_surf.get_rect(center=(card.centerx, card.bottom - 24)))
 
-        info_panel = pygame.Rect(SCREEN_WIDTH // 2 - 360, 525, 720, 94)
+        info_panel = pygame.Rect(SCREEN_WIDTH // 2 - 360, 515, 720, 96)
         pygame.draw.rect(surface, (15, 20, 34), info_panel, border_radius=8)
         pygame.draw.rect(surface, COLOR_DARK_GRAY, info_panel, width=2, border_radius=8)
 
         sel_opt = SHIP_COLOR_OPTIONS[max(0, min(selected_index, len(SHIP_COLOR_OPTIONS) - 1))]
         i1 = self.font_hud.render(
-            f"Selecionada: {sel_opt['name']}  ({sel_opt['filename']})",
+            f"Pintura em foco: {sel_opt['name']}",
             True,
             COLOR_CYAN
         )
         i2 = self.font_small.render(
-            "Nota: A pintura altera exclusivamente o visual da nave, mantendo velocidade, hitbox e armas.",
+            "A pintura altera exclusivamente o visual da nave, mantendo velocidade, hitbox e armas.",
             True,
             COLOR_GRAY
         )
-        surface.blit(i1, i1.get_rect(center=(SCREEN_WIDTH // 2, info_panel.y + 30)))
-        surface.blit(i2, i2.get_rect(center=(SCREEN_WIDTH // 2, info_panel.y + 64)))
+        surface.blit(i1, i1.get_rect(center=(SCREEN_WIDTH // 2, info_panel.y + 32)))
+        surface.blit(i2, i2.get_rect(center=(SCREEN_WIDTH // 2, info_panel.y + 66)))
 
-        back_btn = pygame.Rect(SCREEN_WIDTH // 2 - 260, 650, 520, 48)
-        pygame.draw.rect(surface, (20, 48, 36), back_btn, border_radius=8)
-        pygame.draw.rect(surface, COLOR_GREEN, back_btn, width=2, border_radius=8)
-        b_surf = self.font_hud.render(
-            "[ENTER] Confirmar Cor   |   [ESC / BACKSPACE] Voltar ao Menu",
-            True,
-            COLOR_GREEN
+        back_btn = self.get_ship_customization_back_button_rect()
+        self._draw_retro_button(
+            surface,
+            back_btn,
+            "Voltar",
+            is_selected=False,
+            variant="primary"
         )
-        surface.blit(b_surf, b_surf.get_rect(center=back_btn.center))
-
-        footer = "Use [SETAS ESQ/DIR] ou [CLIQUE DO MOUSE] para escolher e [ENTER] para equipar"
-        f_surf = self.font_small.render(footer, True, COLOR_GRAY)
-        surface.blit(f_surf, f_surf.get_rect(center=(SCREEN_WIDTH // 2, 745)))
-        self.draw_notifications(surface, start_y=705)
+        self.draw_notifications(surface, start_y=720)
 
     # =========================================================================
     # SEÇÃO: FRAGMENTOS & CONQUISTAS
     # =========================================================================
+
+    @staticmethod
+    def get_collection_back_button_rect() -> pygame.Rect:
+        return pygame.Rect(SCREEN_WIDTH // 2 - 150, 726, 300, 44)
 
     def draw_fragments_and_achievements_screen(
         self,
@@ -348,7 +460,9 @@ class UIManager:
             width=2,
             border_radius=6
         )
-        t0_lbl = self.font_hud.render("1. CONQUISTAS", True, COLOR_GOLD if active_tab == 0 else COLOR_GRAY)
+        t0_lbl = self.font_hud.render(
+            "Conquistas", True, COLOR_GOLD if active_tab == 0 else COLOR_GRAY
+        )
         surface.blit(t0_lbl, t0_lbl.get_rect(center=tab0_rect.center))
 
         pygame.draw.rect(
@@ -364,7 +478,9 @@ class UIManager:
             width=2,
             border_radius=6
         )
-        t1_lbl = self.font_hud.render("2. FRAGMENTOS DE HISTÓRIA", True, COLOR_CYAN if active_tab == 1 else COLOR_GRAY)
+        t1_lbl = self.font_hud.render(
+            "Fragmentos de História", True, COLOR_CYAN if active_tab == 1 else COLOR_GRAY
+        )
         surface.blit(t1_lbl, t1_lbl.get_rect(center=tab1_rect.center))
 
         if active_tab == 0:
@@ -378,14 +494,14 @@ class UIManager:
                 actual_idx = start_idx + render_slot
                 is_sel = actual_idx == cursor_index
                 is_unlocked = ach["is_unlocked"]
-                card = pygame.Rect(70, 158 + render_slot * 110, SCREEN_WIDTH - 140, 98)
+                card = pygame.Rect(70, 156 + render_slot * 108, SCREEN_WIDTH - 140, 96)
                 bg = (22, 32, 50) if is_sel else ((16, 24, 36) if is_unlocked else (12, 14, 22))
                 border = COLOR_GOLD if is_sel else (COLOR_GREEN if is_unlocked else COLOR_DARK_GRAY)
 
                 pygame.draw.rect(surface, bg, card, border_radius=8)
                 pygame.draw.rect(surface, border, card, width=2, border_radius=8)
 
-                icon_rect = pygame.Rect(card.x + 16, card.y + 20, 54, 58)
+                icon_rect = pygame.Rect(card.x + 16, card.y + 19, 54, 58)
                 pygame.draw.rect(
                     surface,
                     (32, 48, 36) if is_unlocked else (22, 24, 34),
@@ -411,51 +527,46 @@ class UIManager:
                     self.font_subtitle.render(ach["name"], True, name_col),
                     (card.x + 84, card.y + 12)
                 )
-                surface.blit(
-                    self.font_body.render(
-                        ach["description"], True, COLOR_WHITE if is_unlocked else COLOR_GRAY
-                    ),
-                    (card.x + 84, card.y + 42)
+
+                desc_surf = self._render_fitted_text(
+                    ach["description"],
+                    COLOR_WHITE if is_unlocked else COLOR_GRAY,
+                    max_width=card.width - 280,
+                    preferred_font=self.font_body
                 )
+                surface.blit(desc_surf, (card.x + 84, card.y + 42))
 
                 cat_label = ach.get("category", "")
                 prog_str = f"Progresso: {ach['progress_text']}   |   {cat_label}"
                 surface.blit(
                     self.font_small.render(prog_str, True, COLOR_CYAN),
-                    (card.x + 84, card.y + 70)
+                    (card.x + 84, card.y + 68)
                 )
 
                 if is_unlocked:
-                    status_str = "[ DESBLOQUEADA ]"
+                    status_str = "DESBLOQUEADA"
                     date_str = f"Em: {str(ach['unlocked_at'])[:16]}" if ach.get("unlocked_at") else ""
                     st_col = COLOR_GREEN
                 else:
-                    status_str = "[ BLOQUEADA ]"
+                    status_str = "BLOQUEADA"
                     date_str = ""
                     st_col = COLOR_RED
 
                 st_surf = self.font_hud.render(status_str, True, st_col)
-                surface.blit(st_surf, (card.right - 205, card.y + 14))
+                surface.blit(st_surf, st_surf.get_rect(topright=(card.right - 20, card.y + 14)))
                 if date_str:
-                    surface.blit(
-                        self.font_small.render(date_str, True, COLOR_GRAY),
-                        (card.right - 205, card.y + 68)
-                    )
+                    d_surf = self.font_small.render(date_str, True, COLOR_GRAY)
+                    surface.blit(d_surf, d_surf.get_rect(topright=(card.right - 20, card.y + 68)))
 
-            footer = (
-                f"Conquista {cursor_index + 1}/{total_ach}  |  "
-                "[TAB / SETAS ESQ-DIR] Alternar Aba  |  [SETAS CIMA/BAIXO] Navegar  |  [ESC] Voltar"
-            )
-            surface.blit(
-                self.font_small.render(footer, True, COLOR_GREEN),
-                self.font_small.render(footer, True, COLOR_GREEN).get_rect(center=(SCREEN_WIDTH // 2, 760))
-            )
+            page_info = f"Exibindo {cursor_index + 1} de {total_ach}"
+            p_info_surf = self.font_small.render(page_info, True, COLOR_GRAY)
+            surface.blit(p_info_surf, p_info_surf.get_rect(midleft=(70, 748)))
 
         else:
             for idx, frag in enumerate(fragments_list):
                 is_sel = idx == cursor_index
                 is_col = frag["is_collected"]
-                card = pygame.Rect(70, 158 + idx * 110, SCREEN_WIDTH - 140, 98)
+                card = pygame.Rect(70, 156 + idx * 108, SCREEN_WIDTH - 140, 96)
                 bg = (24, 30, 52) if is_sel else ((16, 22, 38) if is_col else (12, 14, 22))
                 border = COLOR_CYAN if is_sel else (COLOR_GOLD if is_col else COLOR_DARK_GRAY)
 
@@ -475,74 +586,74 @@ class UIManager:
                 )
 
                 hint_str = (
-                    "Pressione [ENTER] para abrir e ler o registro completo."
+                    "Selecionar para ler o registro completo."
                     if is_col
                     else f"Pista: {frag['unlock_condition']}"
                 )
                 surface.blit(
                     self.font_small.render(hint_str, True, COLOR_YELLOW if is_col else COLOR_GRAY),
-                    (card.x + 20, card.y + 70)
+                    (card.x + 20, card.y + 68)
                 )
 
-                st_label = "[ COLETADO - LER ]" if is_col else "[ DESCONHECIDO ]"
+                st_label = "LER REGISTRO" if is_col else "DESCONHECIDO"
                 st_col = COLOR_GREEN if is_col else COLOR_RED
-                surface.blit(
-                    self.font_hud.render(st_label, True, st_col),
-                    (card.right - 220, card.y + 16)
-                )
+                st_surf = self.font_hud.render(st_label, True, st_col)
+                surface.blit(st_surf, st_surf.get_rect(topright=(card.right - 20, card.y + 16)))
 
-            footer = (
-                "[TAB / SETAS ESQ-DIR] Alternar Aba  |  [SETAS CIMA/BAIXO] Escolher  |  "
-                "[ENTER] Ler Fragmento  |  [ESC] Voltar"
+        back_btn = self.get_collection_back_button_rect()
+        self._draw_retro_button(
+            surface,
+            back_btn,
+            "Voltar",
+            is_selected=False,
+            variant="primary"
+        )
+
+        if reading_fragment is not None:
+            overlay = pygame.Surface((SCREEN_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
+            overlay.fill((6, 8, 16, 230))
+            surface.blit(overlay, (0, 0))
+
+            modal = pygame.Rect(80, 140, SCREEN_WIDTH - 160, 520)
+            pygame.draw.rect(surface, (16, 22, 38), modal, border_radius=12)
+            pygame.draw.rect(surface, COLOR_GOLD, modal, width=3, border_radius=12)
+            self._draw_retro_corner_brackets(surface, modal, COLOR_CYAN, corner_len=16)
+
+            m_title = self.font_subtitle.render(reading_fragment["real_title"], True, COLOR_GOLD)
+            surface.blit(m_title, (modal.x + 28, modal.y + 24))
+
+            m_meta = (
+                f"{reading_fragment['phase_label']}  |  {reading_fragment['sector']}  |  "
+                f"{reading_fragment['category']}  |  Coletado em: {str(reading_fragment['collected_at'])[:16]}"
             )
             surface.blit(
-                self.font_small.render(footer, True, COLOR_GREEN),
-                self.font_small.render(footer, True, COLOR_GREEN).get_rect(center=(SCREEN_WIDTH // 2, 760))
+                self.font_small.render(m_meta, True, COLOR_CYAN),
+                (modal.x + 28, modal.y + 58)
             )
 
-            if reading_fragment is not None:
-                overlay = pygame.Surface((SCREEN_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
-                overlay.fill((6, 8, 16, 230))
-                surface.blit(overlay, (0, 0))
+            pygame.draw.line(
+                surface, COLOR_DARK_GRAY, (modal.x + 28, modal.y + 84), (modal.right - 28, modal.y + 84), 2
+            )
 
-                modal = pygame.Rect(80, 140, SCREEN_WIDTH - 160, 520)
-                pygame.draw.rect(surface, (16, 22, 38), modal, border_radius=12)
-                pygame.draw.rect(surface, COLOR_GOLD, modal, width=3, border_radius=12)
-
-                m_title = self.font_subtitle.render(reading_fragment["real_title"], True, COLOR_GOLD)
-                surface.blit(m_title, (modal.x + 28, modal.y + 24))
-
-                m_meta = (
-                    f"{reading_fragment['phase_label']}  |  {reading_fragment['sector']}  |  "
-                    f"{reading_fragment['category']}  |  Coletado em: {str(reading_fragment['collected_at'])[:16]}"
-                )
+            lines = wrap_text_lines(
+                reading_fragment["narrative_text"], self.font_story, modal.width - 64
+            )
+            for l_idx, line in enumerate(lines):
                 surface.blit(
-                    self.font_small.render(m_meta, True, COLOR_CYAN),
-                    (modal.x + 28, modal.y + 58)
+                    self.font_story.render(line, True, COLOR_WHITE),
+                    (modal.x + 32, modal.y + 112 + l_idx * 30)
                 )
 
-                pygame.draw.line(
-                    surface, COLOR_DARK_GRAY, (modal.x + 28, modal.y + 84), (modal.right - 28, modal.y + 84), 2
-                )
+            close_btn = pygame.Rect(SCREEN_WIDTH // 2 - 160, modal.bottom - 64, 320, 44)
+            self._draw_retro_button(
+                surface,
+                close_btn,
+                "Fechar Leitura",
+                is_selected=True,
+                variant="primary"
+            )
 
-                lines = wrap_text_lines(
-                    reading_fragment["narrative_text"], self.font_story, modal.width - 64
-                )
-                for l_idx, line in enumerate(lines):
-                    surface.blit(
-                        self.font_story.render(line, True, COLOR_WHITE),
-                        (modal.x + 32, modal.y + 112 + l_idx * 30)
-                    )
-
-                close_btn = pygame.Rect(SCREEN_WIDTH // 2 - 220, modal.bottom - 64, 440, 44)
-                pygame.draw.rect(surface, (20, 48, 36), close_btn, border_radius=8)
-                pygame.draw.rect(surface, COLOR_GREEN, close_btn, width=2, border_radius=8)
-                c_txt = self.font_hud.render(
-                    "[ENTER], [ESC] ou [BACKSPACE] — FECHAR LEITURA", True, COLOR_GREEN
-                )
-                surface.blit(c_txt, c_txt.get_rect(center=close_btn.center))
-
-        self.draw_notifications(surface, start_y=710)
+        self.draw_notifications(surface, start_y=690)
 
     # =========================================================================
     # SEÇÃO: CRÉDITOS
@@ -555,6 +666,7 @@ class UIManager:
         panel = pygame.Rect(SCREEN_WIDTH // 2 - 310, 175, 620, 420)
         pygame.draw.rect(surface, (16, 22, 38), panel, border_radius=12)
         pygame.draw.rect(surface, COLOR_CYAN, panel, width=3, border_radius=12)
+        self._draw_retro_corner_brackets(surface, panel, COLOR_GOLD, corner_len=18)
 
         c_header = self.font_subtitle.render("CRIADOR", True, COLOR_CYAN)
         surface.blit(c_header, c_header.get_rect(center=(SCREEN_WIDTH // 2, panel.y + 65)))
@@ -582,30 +694,24 @@ class UIManager:
             )
 
         btn_rect = pygame.Rect(SCREEN_WIDTH // 2 - 250, 650, 500, 48)
-        pygame.draw.rect(surface, (20, 48, 36), btn_rect, border_radius=8)
-        pygame.draw.rect(surface, COLOR_GREEN, btn_rect, width=2, border_radius=8)
-        back_surf = self.font_hud.render(
-            "[ENTER], [ESC] ou [BACKSPACE] — VOLTAR AO MENU PRINCIPAL",
-            True,
-            COLOR_GREEN
+        self._draw_retro_button(
+            surface,
+            btn_rect,
+            "Voltar",
+            is_selected=True,
+            variant="primary"
         )
-        surface.blit(back_surf, back_surf.get_rect(center=btn_rect.center))
 
     # =========================================================================
-    # SELEÇÃO DE FASES DA CAMPANHA (COM BOTÕES VISÍVEIS E DIMENSIONADOS)
+    # SELEÇÃO DE FASES DA CAMPANHA E INTRODUÇÃO NARRATIVA (7 SLIDES)
     # =========================================================================
 
     @staticmethod
     def get_phase_select_button_rects() -> List[pygame.Rect]:
-        """
-        Retorna os retângulos dos 2 botões da tela de Seleção de Missão:
-        0 -> Iniciar Missão
-        1 -> Voltar ao Menu Principal
-        """
         btn_w = 560
         start_x = (SCREEN_WIDTH - btn_w) // 2
         start_btn = pygame.Rect(start_x, 646, btn_w, 46)
-        back_btn = pygame.Rect(start_x, 702, btn_w, 44)
+        back_btn = pygame.Rect(start_x, 704, btn_w, 44)
         return [start_btn, back_btn]
 
     def draw_phase_select_screen(
@@ -680,9 +786,9 @@ class UIManager:
 
         completed_flag = bool(active_profile and active_profile.get("phases_completed", 0) > 0)
         status_txt = (
-            f"[ MISSÃO CONCLUÍDA — {len(phase.slides)} SLIDES DE INTRODUÇÃO ]"
+            f"MISSÃO CONCLUÍDA — {len(phase.slides)} SLIDES DE INTRODUÇÃO"
             if completed_flag
-            else f"[ MISSÃO DISPONÍVEL — {len(phase.slides)} SLIDES DE INTRODUÇÃO ]"
+            else f"MISSÃO DISPONÍVEL — {len(phase.slides)} SLIDES DE INTRODUÇÃO"
         )
         status_badge = self.font_hud.render(status_txt, True, COLOR_GREEN)
         surface.blit(
@@ -691,57 +797,20 @@ class UIManager:
         )
 
         btn_rects = self.get_phase_select_button_rects()
-        start_rect, back_rect = btn_rects[0], btn_rects[1]
-
-        # Botão 1: Iniciar Missão (dimensionado para caber confortavelmente dentro do botão)
-        is_start_sel = selected_button_index == 0
-        pygame.draw.rect(
+        self._draw_retro_button(
             surface,
-            (22, 56, 40) if is_start_sel else (16, 30, 28),
-            start_rect,
-            border_radius=8
+            btn_rects[0],
+            f"Iniciar Missão: {phase.title}",
+            is_selected=(selected_button_index == 0),
+            variant="primary"
         )
-        pygame.draw.rect(
+        self._draw_retro_button(
             surface,
-            COLOR_GREEN if is_start_sel else COLOR_DARK_GRAY,
-            start_rect,
-            width=2,
-            border_radius=8
+            btn_rects[1],
+            "Voltar ao Menu Principal",
+            is_selected=(selected_button_index == 1),
+            variant="default"
         )
-        start_label = (
-            f">>  INICIAR MISSÃO: {phase.title.upper()}  <<"
-            if is_start_sel
-            else f"INICIAR MISSÃO: {phase.title.upper()}"
-        )
-        start_surf = self.font_hud.render(
-            start_label, True, COLOR_GREEN if is_start_sel else COLOR_WHITE
-        )
-        surface.blit(start_surf, start_surf.get_rect(center=start_rect.center))
-
-        # Botão 2: Voltar ao Menu Principal
-        is_back_sel = selected_button_index == 1
-        pygame.draw.rect(
-            surface,
-            (28, 38, 64) if is_back_sel else (16, 22, 36),
-            back_rect,
-            border_radius=8
-        )
-        pygame.draw.rect(
-            surface,
-            COLOR_GOLD if is_back_sel else COLOR_CYAN,
-            back_rect,
-            width=2,
-            border_radius=8
-        )
-        back_label = (
-            ">>  Voltar ao Menu Principal  <<"
-            if is_back_sel
-            else "Voltar ao Menu Principal"
-        )
-        back_surf = self.font_hud.render(
-            back_label, True, COLOR_YELLOW if is_back_sel else COLOR_CYAN
-        )
-        surface.blit(back_surf, back_surf.get_rect(center=back_rect.center))
 
     def draw_story_intro_screen(
         self,
@@ -818,19 +887,15 @@ class UIManager:
             surface.blit(line_surf, (caption_box.x + margin_x, start_y + idx * line_spacing))
 
         is_last = (story_controller.current_index + 1) >= story_controller.total_slides
-        if is_last:
-            cmd_hint = (
-                "ENTER/ESPAÇO: INICIAR PARTIDA | BACKSPACE: VOLTAR | ESC: PULAR HISTÓRIA"
-            )
-            hint_color = COLOR_GREEN
-        else:
-            cmd_hint = (
-                "ENTER/ESPAÇO: AVANÇAR | BACKSPACE: VOLTAR | ESC: PULAR HISTÓRIA"
-            )
-            hint_color = COLOR_YELLOW
-
-        cmd_surf = self.font_hud.render(cmd_hint, True, hint_color)
-        surface.blit(cmd_surf, cmd_surf.get_rect(center=(SCREEN_WIDTH // 2, 768)))
+        action_label = "Iniciar Partida" if is_last else "Próximo Slide"
+        nav_btn = pygame.Rect(SCREEN_WIDTH // 2 - 180, 750, 360, 44)
+        self._draw_retro_button(
+            surface,
+            nav_btn,
+            action_label,
+            is_selected=True,
+            variant="primary" if is_last else "default"
+        )
 
     # =========================================================================
     # BARRA DE VIDA E CINEMÁTICAS DO ASTEROID BOSS
@@ -842,8 +907,8 @@ class UIManager:
         x = (SCREEN_WIDTH - bar_width) // 2
         y = 66
 
-        phase_txt = " [FASE 2 - FÚRIA]" if boss.phase == 2 else ""
-        label_str = f"{boss.name}{phase_txt} — HP: {boss.health} / {boss.max_health}"
+        phase_txt = " — FASE 2 (FÚRIA)" if boss.phase == 2 else ""
+        label_str = f"{boss.name}{phase_txt}  |  HP: {boss.health} / {boss.max_health}"
         label_color = COLOR_RED if boss.phase == 2 else COLOR_ORANGE
         label_surf = self.font_hud.render(label_str, True, label_color)
         surface.blit(label_surf, label_surf.get_rect(center=(SCREEN_WIDTH // 2, y - 13)))
@@ -895,6 +960,7 @@ class UIManager:
         panel = pygame.Rect(SCREEN_WIDTH // 2 - 310, center_y - 95, 620, 175)
         pygame.draw.rect(surface, (14, 28, 24), panel, border_radius=12)
         pygame.draw.rect(surface, COLOR_GOLD, panel, width=3, border_radius=12)
+        self._draw_retro_corner_brackets(surface, panel, COLOR_CYAN, corner_len=16)
 
         t_surf = self.font_subtitle.render(
             "★ VITÓRIA! ASTEROID BOSS DERROTADO! ★", True, COLOR_GOLD
@@ -914,7 +980,7 @@ class UIManager:
         surface.blit(c_surf, c_surf.get_rect(center=(SCREEN_WIDTH // 2, panel.y + 136)))
 
     # =========================================================================
-    # HUD DE PARTIDA E NOVO FOOTER DEDICADO DE STATUS (Y = 750..850)
+    # HUD DE PARTIDA E FOOTER DEDICADO DE STATUS (Y = 750..850)
     # =========================================================================
 
     def draw_status_footer(
@@ -930,12 +996,11 @@ class UIManager:
         combate (y = PLAYFIELD_HEIGHT até WINDOW_HEIGHT), dividida em 3 módulos:
         1. Escudo Defensivo
         2. Armamento & Temperatura
-        3. Vida Extra & Poder Sônico [Q]
+        3. Vida Extra & Poder Sônico
         """
         footer_y = PLAYFIELD_HEIGHT
         footer_rect = pygame.Rect(0, footer_y, SCREEN_WIDTH, HUD_FOOTER_HEIGHT)
 
-        # Fundo sólido de cockpit espacial + linha divisória superior em estilo retrô
         pygame.draw.rect(surface, (8, 11, 20), footer_rect)
         pygame.draw.line(
             surface, COLOR_CYAN, (0, footer_y), (SCREEN_WIDTH, footer_y), 2
@@ -945,9 +1010,8 @@ class UIManager:
         )
 
         card_y = footer_y + 10
-        card_h = HUD_FOOTER_HEIGHT - 18  # 82px
+        card_h = HUD_FOOTER_HEIGHT - 18
 
-        # 3 cartões de status distribuídos horizontalmente sem sobreposição
         mod1_rect = pygame.Rect(14, card_y, 314, card_h)
         mod2_rect = pygame.Rect(338, card_y, 324, card_h)
         mod3_rect = pygame.Rect(672, card_y, 314, card_h)
@@ -956,23 +1020,29 @@ class UIManager:
         # MÓDULO 1: ESCUDO DEFENSIVO
         # ---------------------------------------------------------------------
         if shield.charges == shield.max_charges:
-            s_header = f"ESCUDO: PRONTO [{shield.charges}/{shield.max_charges}]"
-            s_sub = f"Recarga base: {shield.total_cooldown:0.1f}s (100%)"
+            s_header = f"ESCUDO: PRONTO ({shield.charges}/{shield.max_charges})"
+            s_sub = f"Recarga: {shield.total_cooldown:0.1f}s"
             s_color = COLOR_GREEN
             s_prog = 1.0
         elif shield.charges > 0:
-            s_header = f"ESCUDO: ATIVO [{shield.charges}/{shield.max_charges}]"
-            s_sub = f"Recarregando +1 ({shield.cooldown_remaining:0.1f}s / {shield.total_cooldown:0.1f}s)"
+            s_header = f"ESCUDO: ATIVO ({shield.charges}/{shield.max_charges})"
+            s_sub = f"Recarga +1: {shield.cooldown_remaining:0.1f}s / {shield.total_cooldown:0.1f}s"
             s_color = COLOR_CYAN
             s_prog = 1.0 - (shield.cooldown_remaining / max(0.001, shield.total_cooldown))
         else:
-            s_header = f"ESCUDO: RECARREGANDO [0/{shield.max_charges}]"
+            s_header = f"ESCUDO: RECARREGANDO (0/{shield.max_charges})"
             s_sub = f"Restante: {shield.cooldown_remaining:0.1f}s / {shield.total_cooldown:0.1f}s"
             s_color = COLOR_YELLOW
             s_prog = 1.0 - (shield.cooldown_remaining / max(0.001, shield.total_cooldown))
 
         pygame.draw.rect(surface, (14, 20, 34), mod1_rect, border_radius=7)
-        pygame.draw.rect(surface, s_color if shield.charges > 0 else COLOR_DARK_GRAY, mod1_rect, width=2, border_radius=7)
+        pygame.draw.rect(
+            surface,
+            s_color if shield.charges > 0 else COLOR_DARK_GRAY,
+            mod1_rect,
+            width=2,
+            border_radius=7
+        )
 
         surface.blit(self.font_small.render(s_header, True, s_color), (mod1_rect.x + 12, mod1_rect.y + 9))
         surface.blit(self.font_small.render(s_sub, True, COLOR_GRAY), (mod1_rect.x + 12, mod1_rect.y + 31))
@@ -997,15 +1067,15 @@ class UIManager:
             if weapon.level == 1
             else (COLOR_YELLOW if weapon.level == 2 else COLOR_PURPLE)
         )
-        cool_badge = f" [Resfr. Nv.{weapon.cooling_level}]" if weapon.cooling_level > 0 else ""
+        cool_badge = f" • Resfr. Nv.{weapon.cooling_level}" if weapon.cooling_level > 0 else ""
         w_title = f"ARMA Nv.{weapon.level}: {weapon.name}{cool_badge}"
 
         heat_pct = weapon.heat_percentage
         if weapon.overheated:
-            heat_txt = f"SUPERAQUECIDA! BLOQUEADA ({weapon.overheat_timer:0.1f}s)"
+            heat_txt = f"SUPERAQUECIDA! Bloqueada ({weapon.overheat_timer:0.1f}s)"
             h_color = COLOR_RED
         else:
-            heat_txt = f"TEMP. ARMA: {heat_pct:0.0f}% (+{weapon.heat_per_shot:0.0f}%/tiro)"
+            heat_txt = f"TEMPERATURA: {heat_pct:0.0f}% (+{weapon.heat_per_shot:0.0f}%/tiro)"
             if heat_pct < 50.0:
                 h_color = COLOR_GREEN
             elif heat_pct < 80.0:
@@ -1022,7 +1092,10 @@ class UIManager:
             border_radius=7
         )
 
-        surface.blit(self.font_small.render(w_title[:36], True, w_color), (mod2_rect.x + 12, mod2_rect.y + 9))
+        w_surf = self._render_fitted_text(
+            w_title, w_color, mod2_rect.width - 24, preferred_font=self.font_small
+        )
+        surface.blit(w_surf, (mod2_rect.x + 12, mod2_rect.y + 9))
         surface.blit(self.font_small.render(heat_txt, True, h_color), (mod2_rect.x + 12, mod2_rect.y + 31))
 
         h_bar_bg = pygame.Rect(mod2_rect.x + 12, mod2_rect.y + 57, mod2_rect.width - 24, 11)
@@ -1038,17 +1111,17 @@ class UIManager:
         pygame.draw.rect(surface, COLOR_DARK_GRAY, h_bar_bg, width=1, border_radius=4)
 
         # ---------------------------------------------------------------------
-        # MÓDULO 3: VIDA EXTRA & PODER SÔNICO [Q]
+        # MÓDULO 3: VIDA EXTRA & PODER SÔNICO
         # ---------------------------------------------------------------------
         if extra_life is not None:
             if extra_life.is_invulnerable:
-                el_txt = f"VIDA EXTRA: {extra_life.available_units} [INVULNERÁVEL: {extra_life.invulnerable_timer:0.1f}s]"
+                el_txt = f"VIDA EXTRA: INVULNERÁVEL ({extra_life.invulnerable_timer:0.1f}s)"
                 el_color = COLOR_YELLOW
             elif extra_life.available_units > 0:
-                el_txt = f"VIDA EXTRA: {extra_life.available_units}/1 (Pronta p/ Impacto)"
+                el_txt = f"VIDA EXTRA: {extra_life.available_units}/1 (Pronta)"
                 el_color = COLOR_GREEN
             else:
-                el_txt = "VIDA EXTRA: 0/1 (Compre na Loja)"
+                el_txt = "VIDA EXTRA: 0/1"
                 el_color = COLOR_GRAY
         else:
             el_txt = "VIDA EXTRA: 0/1"
@@ -1056,24 +1129,24 @@ class UIManager:
 
         if sonic_power is not None:
             if not sonic_power.unlocked:
-                sp_txt = "PODER SÔNICO [Q]: BLOQUEADO (Loja)"
+                sp_txt = "PODER SÔNICO: BLOQUEADO"
                 sp_color = COLOR_GRAY
                 sp_prog = 0.0
                 mod3_border = COLOR_DARK_GRAY
             elif sonic_power.is_ready:
-                sp_txt = "PODER SÔNICO [Q]: DISPONÍVEL!"
+                sp_txt = "PODER SÔNICO: PRONTO!"
                 sp_color = COLOR_CYAN
                 sp_prog = 1.0
                 mod3_border = COLOR_CYAN
             else:
-                sp_txt = f"PODER SÔNICO [Q]: RECARGA ({sonic_power.cooldown_remaining:0.1f}s)"
+                sp_txt = f"PODER SÔNICO: RECARGA ({sonic_power.cooldown_remaining:0.1f}s)"
                 sp_color = COLOR_PURPLE
                 sp_prog = 1.0 - (
                     sonic_power.cooldown_remaining / max(0.001, sonic_power.cooldown_duration)
                 )
                 mod3_border = COLOR_PURPLE
         else:
-            sp_txt = "PODER SÔNICO [Q]: BLOQUEADO"
+            sp_txt = "PODER SÔNICO: BLOQUEADO"
             sp_color = COLOR_GRAY
             sp_prog = 0.0
             mod3_border = COLOR_DARK_GRAY
@@ -1115,7 +1188,6 @@ class UIManager:
         sonic_power: Optional[SonicPowerSystem] = None,
         boss: Optional[AsteroidBoss] = None
     ) -> None:
-        # Barra superior (Pontos, Recorde, Moedas e Distância)
         surface.blit(self.font_hud.render(f"PONTOS: {score}", True, COLOR_WHITE), (20, 14))
         surface.blit(
             self.font_small.render(f"PERFIL: {player_name}", True, COLOR_CYAN), (20, 38)
@@ -1134,14 +1206,13 @@ class UIManager:
 
         next_coin_mile = ((int(distance) // 100) + 1) * 100
         mile_surf = self.font_small.render(
-            f"Próx. bônus (+2 moedas): {next_coin_mile}m", True, COLOR_GRAY
+            f"Próx. marco (+2 moedas): {next_coin_mile} m", True, COLOR_GRAY
         )
         surface.blit(mile_surf, mile_surf.get_rect(topright=(SCREEN_WIDTH - 20, 38)))
 
         if boss is not None and not boss.defeated:
             self.draw_boss_health_bar(surface, boss)
 
-        # Novo Footer Dedicado de Status na região inferior (y = 750..850)
         self.draw_status_footer(
             surface=surface,
             shield=shield,
@@ -1153,21 +1224,11 @@ class UIManager:
         self.draw_notifications(surface)
 
     # =========================================================================
-    # MENU PRINCIPAL, CONFIGURAÇÃO E CONTROLES
-    # =========================================================================
-
-    # =========================================================================
-    # MENU PRINCIPAL REFORMULADO (ESTILO ARCADE RETRÔ / TERMINAL SCI-FI)
+    # MENU PRINCIPAL (ESTILO ARCADE RETRÔ / TERMINAL SCI-FI)
     # =========================================================================
 
     @staticmethod
     def get_main_menu_button_rects(num_options: int) -> List[pygame.Rect]:
-        """
-        Calcula os retângulos individuais dos botões do Menu Principal em uma
-        grade simétrica de 2 colunas dentro da janela (1000x850).
-        Se houver número ímpar de botões, o último botão ('Sair do Jogo') é
-        centralizado na linha inferior.
-        """
         rects: List[pygame.Rect] = []
         if num_options <= 0:
             return rects
@@ -1187,7 +1248,6 @@ class UIManager:
             col = idx % 2
             y = start_y + row * (btn_h + row_gap)
 
-            # Se for o último item e o total for ímpar, centraliza na base do painel
             if idx == num_options - 1 and (num_options % 2 == 1):
                 center_x = (SCREEN_WIDTH - btn_w) // 2
                 rects.append(pygame.Rect(center_x, y, btn_w, btn_h))
@@ -1205,14 +1265,8 @@ class UIManager:
         options: List[str],
         pressed_index: Optional[int] = None
     ) -> None:
-        """
-        Renderiza o Menu Principal com estética de terminal de nave espacial /
-        arcade retrô, prévia da nave equipada e botões individuais interativos.
-        """
-        # 1. Cabeçalho Principal com moldura decorativa retrô
         title_surf = self.font_title.render("ASTEROIDS 2D", True, COLOR_CYAN)
-        title_rect = title_surf.get_rect(center=(SCREEN_WIDTH // 2, 42))
-        surface.blit(title_surf, title_rect)
+        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 42)))
 
         sub_header = self.font_small.render(
             "★  TERMINAL TÁTICO DA FROTA — O CERCO DE PEDRA  ★",
@@ -1221,14 +1275,12 @@ class UIManager:
         )
         surface.blit(sub_header, sub_header.get_rect(center=(SCREEN_WIDTH // 2, 72)))
 
-        # 2. Painel de Status do Piloto Ativo (com prévia em pixel art da nave)
         box_rect = pygame.Rect(SCREEN_WIDTH // 2 - 422, 92, 844, 86)
         pygame.draw.rect(surface, (14, 20, 36), box_rect, border_radius=10)
         pygame.draw.rect(surface, COLOR_CYAN, box_rect, width=2, border_radius=10)
         self._draw_retro_corner_brackets(surface, box_rect, COLOR_GOLD, corner_len=12, thickness=2)
 
         if active_profile:
-            # Moldura de prévia da nave equipada à esquerda do painel
             ship_box = pygame.Rect(box_rect.x + 16, box_rect.y + 11, 64, 64)
             pygame.draw.rect(surface, (8, 11, 20), ship_box, border_radius=8)
             pygame.draw.rect(surface, COLOR_GOLD, ship_box, width=1, border_radius=8)
@@ -1255,11 +1307,10 @@ class UIManager:
             surface.blit(p_surf, p_surf.get_rect(center=(info_center_x, box_rect.y + 28)))
             surface.blit(u_surf, u_surf.get_rect(center=(info_center_x, box_rect.y + 58)))
         else:
-            empty_msg = "NENHUM SAVE SELECIONADO — Clique em 'Selecionar Save' para criar ou carregar um perfil"
+            empty_msg = "NENHUM SAVE SELECIONADO — Acesse 'Selecionar Save' para criar ou carregar um perfil"
             e_surf = self.font_body.render(empty_msg, True, COLOR_YELLOW)
             surface.blit(e_surf, e_surf.get_rect(center=box_rect.center))
 
-        # 3. Painel emoldurado do Terminal de Navegação + Botões Individuais
         num_opts = len(options)
         btn_rects = self.get_main_menu_button_rects(num_opts)
         if btn_rects:
@@ -1278,104 +1329,53 @@ class UIManager:
             )
 
         for idx, raw_label in enumerate(options):
-            b_rect = btn_rects[idx]
-            is_sel = idx == selected_index
-            is_pressed = pressed_index == idx
-
-            # Limpa eventual numeração "1. " caso venha prefixada para exibir badge próprio
             clean_label = raw_label.split(". ", 1)[1] if ". " in raw_label[:4] else raw_label
-            is_exit_btn = "Sair" in clean_label
-            is_primary_btn = idx == 0 or "Continuar Save" in clean_label
-
-            if is_pressed:
-                bg_col = (44, 78, 62) if not is_exit_btn else (75, 24, 34)
-                border_col = COLOR_WHITE
-                txt_col = COLOR_WHITE
-                accent_col = COLOR_GOLD
-                draw_rect = b_rect.move(0, 2)
-            elif is_sel:
-                if is_exit_btn:
-                    bg_col = (48, 18, 28)
-                    border_col = COLOR_RED
-                    txt_col = COLOR_RED
-                    accent_col = COLOR_RED
-                elif is_primary_btn:
-                    bg_col = (20, 48, 38)
-                    border_col = COLOR_GREEN
-                    txt_col = COLOR_GREEN
-                    accent_col = COLOR_GREEN
-                else:
-                    bg_col = (24, 36, 62)
-                    border_col = COLOR_GOLD
-                    txt_col = COLOR_YELLOW
-                    accent_col = COLOR_GOLD
-                draw_rect = b_rect
+            if "Sair" in clean_label:
+                variant = "danger"
+            elif idx == 0 or "Continuar Save" in clean_label:
+                variant = "primary"
             else:
-                bg_col = (16, 22, 38) if not is_exit_btn else (24, 14, 22)
-                border_col = (46, 60, 88) if not is_exit_btn else (80, 32, 42)
-                txt_col = COLOR_WHITE if not is_exit_btn else (235, 165, 165)
-                accent_col = COLOR_CYAN if is_primary_btn else (65, 80, 110)
-                draw_rect = b_rect
+                variant = "default"
 
-            # Sombra discreta em pixel art sob o botão
-            shadow_rect = b_rect.move(0, 3)
-            pygame.draw.rect(surface, (5, 7, 14), shadow_rect, border_radius=8)
-
-            # Corpo e borda do botão
-            pygame.draw.rect(surface, bg_col, draw_rect, border_radius=8)
-            pygame.draw.rect(
+            self._draw_retro_button(
                 surface,
-                border_col,
-                draw_rect,
-                width=2 if is_sel else 1,
-                border_radius=8
+                btn_rects[idx],
+                clean_label,
+                is_selected=(idx == selected_index),
+                is_pressed=(pressed_index == idx),
+                variant=variant
             )
 
-            # Barra luminosa lateral esquerda estilo terminal sci-fi
-            led_rect = pygame.Rect(draw_rect.x + 8, draw_rect.y + 10, 5, draw_rect.height - 20)
-            pygame.draw.rect(surface, accent_col, led_rect, border_radius=2)
-
-            # Rótulo centralizado com verificação automática de largura
-            display_str = f">>  {clean_label}  <<" if is_sel else clean_label
-            lbl_surf = self.font_subtitle.render(display_str, True, txt_col)
-            if lbl_surf.get_width() > draw_rect.width - 36:
-                lbl_surf = self.font_hud.render(display_str, True, txt_col)
-
-            surface.blit(lbl_surf, lbl_surf.get_rect(center=draw_rect.center))
-
-        # 4. Rodapé de comandos e versão
-        footer = (
-            "[SETAS / WASD / MOUSE] Navegar pelos Módulos   |   "
-            "[ENTER / CLIQUE] Acessar Seção"
-        )
-        f_surf = self.font_small.render(footer, True, COLOR_GRAY)
-        surface.blit(f_surf, f_surf.get_rect(center=(SCREEN_WIDTH // 2, 795)))
         self.draw_notifications(surface, start_y=735)
+
+    # =========================================================================
+    # COMO JOGAR / CONTROLES E CONFIGURAÇÕES DE ÁUDIO
+    # =========================================================================
 
     def draw_controls_screen(self, surface: pygame.Surface) -> None:
         title_surf = self.font_title.render("COMO JOGAR — CONTROLES E TÁTICAS", True, COLOR_CYAN)
-        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 62)))
+        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 56)))
 
-        cmd_panel = pygame.Rect(70, 108, SCREEN_WIDTH - 140, 295)
+        cmd_panel = pygame.Rect(70, 102, SCREEN_WIDTH - 140, 302)
         pygame.draw.rect(surface, (16, 22, 38), cmd_panel, border_radius=10)
         pygame.draw.rect(surface, COLOR_CYAN, cmd_panel, width=2, border_radius=10)
 
-        sec1 = self.font_subtitle.render("COMANDOS FUNDAMENTAIS DA NAVE", True, COLOR_GOLD)
+        sec1 = self.font_subtitle.render("COMANDOS DA NAVE (TECLADO E MOUSE)", True, COLOR_GOLD)
         surface.blit(sec1, (cmd_panel.x + 24, cmd_panel.y + 16))
 
         controls_table = [
-            ("Movimentar e Girar a Nave", "[W], [A], [S], [D]"),
-            ("Movimentação Alternativa", "[SETAS DIRECIONAIS] (Cima, Baixo, Esq, Dir)"),
-            ("Atirar com Arma Principal", "[BARRA DE ESPAÇO]"),
-            ("Ativar Poder Sônico", "[TECLA Q] (Requer desbloqueio na Loja)"),
-            ("Pausar ou Retomar Partida", "[ESC] ou [TECLA P]"),
-            ("Reinício Rápido (na Pausa/Fim)", "[TECLA R]")
+            ("Guiar e Propulsionar pelo Mouse", "Mover o Cursor na Arena de Combate"),
+            ("Movimentar e Girar pelo Teclado", "Teclas W, A, S, D ou Setas Direcionais"),
+            ("Disparar Arma Principal", "Botão Esquerdo do Mouse ou Barra de Espaço"),
+            ("Ativar Poder Sônico", "Botão Direito do Mouse ou Tecla Q"),
+            ("Pausar ou Retomar Partida", "Tecla ESC ou Tecla P"),
+            ("Reinício Rápido na Pausa / Fim", "Tecla R")
         ]
 
         for idx, (action_label, key_badge) in enumerate(controls_table):
-            row_y = cmd_panel.y + 56 + idx * 36
+            row_y = cmd_panel.y + 56 + idx * 38
             pygame.draw.line(
-                surface, (30, 38, 60), (cmd_panel.x + 24, row_y + 26), (cmd_panel.right - 24, row_y + 26), 1
+                surface, (30, 38, 60), (cmd_panel.x + 24, row_y + 27), (cmd_panel.right - 24, row_y + 27), 1
             )
             surface.blit(
                 self.font_body.render(action_label, True, COLOR_WHITE),
@@ -1383,10 +1383,10 @@ class UIManager:
             )
             surface.blit(
                 self.font_hud.render(key_badge, True, COLOR_GREEN),
-                (cmd_panel.x + 430, row_y)
+                (cmd_panel.x + 410, row_y)
             )
 
-        tips_panel = pygame.Rect(70, 425, SCREEN_WIDTH - 140, 240)
+        tips_panel = pygame.Rect(70, 422, SCREEN_WIDTH - 140, 244)
         pygame.draw.rect(surface, (18, 20, 34), tips_panel, border_radius=10)
         pygame.draw.rect(surface, COLOR_GOLD, tips_panel, width=2, border_radius=10)
 
@@ -1400,7 +1400,7 @@ class UIManager:
             "  salva você de um golpe fatal quando estiver sem escudo e dá 2s de invulnerabilidade.",
             "• FRAGMENTOS E CONQUISTAS: Recupere cristais de dados hexagonais no espaço e",
             "  cumpra desafios especiais no Setor Órion para completar sua coleção no save.",
-            "• ASTEROID BOSS (500m): Possui 1.500 HP e entra em Fúria aos 750 HP. Use o Poder Sônico [Q]!"
+            "• ASTEROID BOSS (500m): Possui 1.500 HP e entra em Fúria aos 750 HP. Use o Poder Sônico!"
         ]
         for i, line in enumerate(tips):
             c = COLOR_WHITE if i % 2 == 0 else COLOR_GRAY
@@ -1410,11 +1410,13 @@ class UIManager:
             )
 
         btn_rect = pygame.Rect(SCREEN_WIDTH // 2 - 260, 695, 520, 48)
-        pygame.draw.rect(surface, (20, 48, 36), btn_rect, border_radius=8)
-        pygame.draw.rect(surface, COLOR_GREEN, btn_rect, width=2, border_radius=8)
-        back_txt = "[ENTER], [ESC] ou [BACKSPACE] — FECHAR E VOLTAR"
-        back_surf = self.font_hud.render(back_txt, True, COLOR_GREEN)
-        surface.blit(back_surf, back_surf.get_rect(center=btn_rect.center))
+        self._draw_retro_button(
+            surface,
+            btn_rect,
+            "Voltar",
+            is_selected=True,
+            variant="primary"
+        )
 
     def draw_audio_settings_screen(
         self,
@@ -1422,15 +1424,15 @@ class UIManager:
         audio_settings: AudioSettings,
         selected_row: int
     ) -> None:
-        title_surf = self.font_title.render("CONFIGURAÇÃO — ÁUDIO", True, COLOR_CYAN)
-        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 72)))
+        title_surf = self.font_title.render("CONFIGURAÇÕES — ÁUDIO", True, COLOR_CYAN)
+        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 68)))
 
         sub_surf = self.font_body.render(
-            "Ajuste os volumes de forma independente (0 = Silencioso | 10 = Máximo):",
+            "Ajuste os volumes independentes (0 = Mudo | 10 = Máximo):",
             True,
             COLOR_GRAY
         )
-        surface.blit(sub_surf, sub_surf.get_rect(center=(SCREEN_WIDTH // 2, 120)))
+        surface.blit(sub_surf, sub_surf.get_rect(center=(SCREEN_WIDTH // 2, 114)))
 
         controls_data = [
             (
@@ -1466,13 +1468,18 @@ class UIManager:
             )
             surface.blit(h_surf, (card_rect.x + 22, card_rect.y + 16))
 
-            status_txt = "SILENCIADO (MUDO)" if level == 0 else f"VOLUME ATIVO ({level * 10}%)"
+            status_txt = "MUDO (0%)" if level == 0 else f"VOLUME ATIVO ({level * 10}%)"
             status_col = COLOR_RED if level == 0 else COLOR_GREEN
             st_surf = self.font_hud.render(status_txt, True, status_col)
-            surface.blit(st_surf, (card_rect.right - 255, card_rect.y + 18))
+            surface.blit(st_surf, st_surf.get_rect(topright=(card_rect.right - 22, card_rect.y + 18)))
 
-            minus_surf = self.font_subtitle.render("[-]", True, COLOR_CYAN if is_sel else COLOR_GRAY)
-            surface.blit(minus_surf, (card_rect.x + 28, card_rect.y + 54))
+            minus_btn = pygame.Rect(card_rect.x + 24, card_rect.y + 52, 44, 28)
+            pygame.draw.rect(surface, (18, 26, 44), minus_btn, border_radius=5)
+            pygame.draw.rect(
+                surface, COLOR_CYAN if is_sel else COLOR_DARK_GRAY, minus_btn, width=1, border_radius=5
+            )
+            minus_surf = self.font_subtitle.render("-", True, COLOR_CYAN if is_sel else COLOR_GRAY)
+            surface.blit(minus_surf, minus_surf.get_rect(center=minus_btn.center))
 
             bar_start_x = card_rect.x + 84
             bar_y = card_rect.y + 56
@@ -1497,46 +1504,29 @@ class UIManager:
                     pygame.draw.rect(surface, (28, 34, 48), seg_rect, border_radius=3)
                     pygame.draw.rect(surface, COLOR_DARK_GRAY, seg_rect, width=1, border_radius=3)
 
-            plus_surf = self.font_subtitle.render(
-                "[+]",
-                True,
-                COLOR_CYAN if is_sel else COLOR_GRAY
+            plus_btn = pygame.Rect(
+                bar_start_x + 10 * (seg_w + seg_gap) + 6, card_rect.y + 52, 44, 28
             )
-            surface.blit(plus_surf, (bar_start_x + 10 * (seg_w + seg_gap) + 8, card_rect.y + 54))
+            pygame.draw.rect(surface, (18, 26, 44), plus_btn, border_radius=5)
+            pygame.draw.rect(
+                surface, COLOR_CYAN if is_sel else COLOR_DARK_GRAY, plus_btn, width=1, border_radius=5
+            )
+            plus_surf = self.font_subtitle.render("+", True, COLOR_CYAN if is_sel else COLOR_GRAY)
+            surface.blit(plus_surf, plus_surf.get_rect(center=plus_btn.center))
 
             desc_surf = self.font_small.render(desc, True, COLOR_GRAY)
-            surface.blit(desc_surf, (card_rect.x + 28, card_rect.y + 92))
+            surface.blit(desc_surf, (card_rect.x + 26, card_rect.y + 92))
 
         is_back_sel = selected_row == 3
         btn_rect = pygame.Rect(SCREEN_WIDTH // 2 - 250, 600, 500, 52)
-        pygame.draw.rect(
+        self._draw_retro_button(
             surface,
-            (22, 54, 38) if is_back_sel else (16, 24, 36),
             btn_rect,
-            border_radius=8
+            "Voltar",
+            is_selected=is_back_sel,
+            variant="primary"
         )
-        pygame.draw.rect(
-            surface,
-            COLOR_GREEN if is_back_sel else COLOR_DARK_GRAY,
-            btn_rect,
-            width=2,
-            border_radius=8
-        )
-        btn_label = ">> VOLTAR AO MENU ANTERIOR (ENTER / ESC) <<" if is_back_sel else "VOLTAR AO MENU ANTERIOR (ESC)"
-        btn_surf = self.font_hud.render(
-            btn_label, True, COLOR_GREEN if is_back_sel else COLOR_WHITE
-        )
-        surface.blit(btn_surf, btn_surf.get_rect(center=btn_rect.center))
-
-        footer = (
-            "[SETAS CIMA/BAIXO] Escolher Controle  |  "
-            "[SETAS ESQ/DIR ou A/D] Ajustar Volume (0 a 10)  |  [ESC] Voltar"
-        )
-        surface.blit(
-            self.font_small.render(footer, True, COLOR_GREEN),
-            self.font_small.render(footer, True, COLOR_GREEN).get_rect(center=(SCREEN_WIDTH // 2, 745))
-        )
-        self.draw_notifications(surface, start_y=685)
+        self.draw_notifications(surface, start_y=690)
 
     def draw_music_credit_modal(
         self, surface: pygame.Surface, modal: MusicCreditModal
@@ -1544,8 +1534,12 @@ class UIManager:
         modal.draw(surface, self.font_hud, self.font_body, self.font_small)
 
     # =========================================================================
-    # SELECIONAR SAVE E LOJA
+    # SELECIONAR SAVE, CRIAR SAVE E LOJA DE MELHORIAS
     # =========================================================================
+
+    @staticmethod
+    def get_save_slots_back_button_rect() -> pygame.Rect:
+        return pygame.Rect(SCREEN_WIDTH // 2 - 150, 692, 300, 44)
 
     def draw_save_slots_screen(
         self,
@@ -1555,8 +1549,8 @@ class UIManager:
         active_slot_number: Optional[int],
         confirm_delete_slot: Optional[int]
     ) -> None:
-        title_surf = self.font_title.render("SELECIONAR SAVE (CRIAR / CONTINUAR)", True, COLOR_CYAN)
-        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 58)))
+        title_surf = self.font_title.render("SELECIONAR SAVE", True, COLOR_CYAN)
+        surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 56)))
 
         for i in range(3):
             slot_num = i + 1
@@ -1571,15 +1565,15 @@ class UIManager:
             pygame.draw.rect(surface, bg_color, card_rect, border_radius=10)
             pygame.draw.rect(surface, border_color, card_rect, width=2, border_radius=10)
 
-            badge = " [ATIVO]" if is_active else ""
+            badge = " (ATIVO)" if is_active else ""
             header_str = f"SAVE {slot_num}{badge}"
 
             if slot_data is None:
                 surface.blit(
-                    self.font_subtitle.render(f"{header_str} — [SLOT VAZIO]", True, COLOR_GRAY),
+                    self.font_subtitle.render(f"{header_str} — SLOT VAZIO", True, COLOR_GRAY),
                     (card_rect.x + 24, card_rect.y + 24)
                 )
-                prompt_str = "Pressione [ENTER] ou [C] para CRIAR NOVO SAVE neste slot."
+                prompt_str = "Selecione este slot para criar um novo perfil de piloto."
                 surface.blit(
                     self.font_body.render(prompt_str, True, COLOR_YELLOW if is_selected else COLOR_GRAY),
                     (card_rect.x + 24, card_rect.y + 82)
@@ -1596,10 +1590,8 @@ class UIManager:
                     (card_rect.x + 24, card_rect.y + 16)
                 )
                 coins_str = f"Moedas: {slot_data['coins']} | Vida Extra: {slot_data.get('extra_life', 0)}"
-                surface.blit(
-                    self.font_hud.render(coins_str, True, COLOR_GOLD),
-                    (card_rect.right - 335, card_rect.y + 18)
-                )
+                c_surf = self.font_hud.render(coins_str, True, COLOR_GOLD)
+                surface.blit(c_surf, c_surf.get_rect(topright=(card_rect.right - 24, card_rect.y + 18)))
 
                 col1 = [
                     f"Maior Pontuação:    {slot_data['high_score']} pts",
@@ -1622,14 +1614,18 @@ class UIManager:
                         (card_rect.x + 415, card_rect.y + 60 + r_idx * 28)
                     )
 
-        help_txt = (
-            "[SETAS] Escolher Slot | [ENTER] Selecionar / Criar Save | "
-            "[J] Jogar com este Save | [X/DEL] Excluir | [ESC] Voltar"
+        back_btn = self.get_save_slots_back_button_rect()
+        self._draw_retro_button(
+            surface,
+            back_btn,
+            "Voltar",
+            is_selected=False,
+            variant="primary"
         )
-        surface.blit(
-            self.font_small.render(help_txt, True, COLOR_GREEN),
-            self.font_small.render(help_txt, True, COLOR_GREEN).get_rect(center=(SCREEN_WIDTH // 2, 728))
-        )
+
+        help_txt = "Excluir Save Selecionado: Tecla X ou Delete"
+        h_surf = self.font_small.render(help_txt, True, COLOR_GRAY)
+        surface.blit(h_surf, h_surf.get_rect(center=(SCREEN_WIDTH // 2, 756)))
 
         if confirm_delete_slot is not None:
             overlay = pygame.Surface((SCREEN_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
@@ -1639,11 +1635,12 @@ class UIManager:
             modal = pygame.Rect(SCREEN_WIDTH // 2 - 280, WINDOW_HEIGHT // 2 - 115, 560, 230)
             pygame.draw.rect(surface, (30, 16, 24), modal, border_radius=10)
             pygame.draw.rect(surface, COLOR_RED, modal, width=3, border_radius=10)
+            self._draw_retro_corner_brackets(surface, modal, COLOR_GOLD, corner_len=16)
 
             warn1 = f"EXCLUIR PERMANENTEMENTE O SAVE {confirm_delete_slot}?"
             warn2 = "Todas as moedas, melhorias, conquistas e fragmentos deste slot"
             warn3 = "serão apagados definitivamente e não poderão ser recuperados."
-            act = "Pressione [S] para CONFIRMAR ou [N] / [ESC] para CANCELAR"
+            act = "Confirmar: S ou Enter   |   Cancelar: N ou Esc"
 
             surface.blit(
                 self.font_subtitle.render(warn1, True, COLOR_RED),
@@ -1662,16 +1659,16 @@ class UIManager:
                 self.font_hud.render(act, True, COLOR_YELLOW).get_rect(center=(SCREEN_WIDTH // 2, modal.y + 178))
             )
 
-        self.draw_notifications(surface, start_y=685)
+        self.draw_notifications(surface, start_y=660)
 
     def draw_create_save_screen(
         self, surface: pygame.Surface, target_slot: int, typed_name: str
     ) -> None:
-        title_surf = self.font_title.render(f"CRIAR NOVO PERFIL — SAVE {target_slot}", True, COLOR_CYAN)
+        title_surf = self.font_title.render(f"CRIAR PERFIL — SAVE {target_slot}", True, COLOR_CYAN)
         surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 180)))
 
         sub_surf = self.font_body.render(
-            "Informe o nome do piloto para inicializar o progresso deste slot:",
+            "Digite o nome do piloto para inicializar este slot:",
             True, COLOR_GRAY
         )
         surface.blit(sub_surf, sub_surf.get_rect(center=(SCREEN_WIDTH // 2, 250)))
@@ -1684,12 +1681,19 @@ class UIManager:
         name_surf = self.font_subtitle.render(f"> {display_str}_", True, COLOR_YELLOW)
         surface.blit(name_surf, name_surf.get_rect(center=box.center))
 
-        hint = "Pressione [ENTER] para Criar Perfil  |  [ESC] para Cancelar"
-        surface.blit(
-            self.font_body.render(hint, True, COLOR_GREEN),
-            self.font_body.render(hint, True, COLOR_GREEN).get_rect(center=(SCREEN_WIDTH // 2, 440))
+        confirm_btn = pygame.Rect(SCREEN_WIDTH // 2 - 170, 415, 340, 48)
+        self._draw_retro_button(
+            surface,
+            confirm_btn,
+            "Confirmar e Criar Perfil",
+            is_selected=True,
+            variant="primary"
         )
         self.draw_notifications(surface, start_y=520)
+
+    @staticmethod
+    def get_shop_back_button_rect() -> pygame.Rect:
+        return pygame.Rect(SCREEN_WIDTH // 2 - 160, 702, 320, 44)
 
     def draw_shop_screen(
         self,
@@ -1699,7 +1703,7 @@ class UIManager:
         selected_index: int,
         return_to_session: bool = False
     ) -> None:
-        title_surf = self.font_title.render("LOJA DE MELHORIAS E HABILIDADES", True, COLOR_GOLD)
+        title_surf = self.font_title.render("LOJA DE MELHORIAS", True, COLOR_GOLD)
         surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 46)))
 
         prof_bar = (
@@ -1733,59 +1737,51 @@ class UIManager:
                 (card.x + 18, card.y + 12)
             )
             price_str = f"Preço: {item['price']} moedas"
-            surface.blit(
-                self.font_hud.render(price_str, True, COLOR_GOLD),
-                (card.right - 235, card.y + 14)
-            )
+            p_surf = self.font_hud.render(price_str, True, COLOR_GOLD)
+            surface.blit(p_surf, p_surf.get_rect(topright=(card.right - 20, card.y + 14)))
 
-            surface.blit(
-                self.font_body.render(item["description"], True, COLOR_GRAY),
-                (card.x + 18, card.y + 42)
+            desc_surf = self._render_fitted_text(
+                item["description"], COLOR_GRAY, card.width - 36, preferred_font=self.font_body
             )
-            surface.blit(
-                self.font_small.render(f"Efeito: {item['effect_text']}", True, COLOR_CYAN),
-                (card.x + 18, card.y + 68)
+            surface.blit(desc_surf, (card.x + 18, card.y + 42))
+
+            eff_surf = self._render_fitted_text(
+                f"Efeito: {item['effect_text']}",
+                COLOR_CYAN,
+                card.width - 250,
+                preferred_font=self.font_small
             )
+            surface.blit(eff_surf, (card.x + 18, card.y + 68))
 
             if item["is_unlocked"]:
                 status_color = COLOR_GREEN
-                if item.get("type") == "consumable":
-                    btn_label = "[ NO INVENTÁRIO (1/1) ]"
-                else:
-                    btn_label = "[ JÁ DESBLOQUEADA ]"
+                btn_label = "NO INVENTÁRIO (1/1)" if item.get("type") == "consumable" else "ADQUIRIDO"
             elif not item.get("requirement_met", True):
                 status_color = COLOR_ORANGE
-                btn_label = "[ REQUER NÍVEL 1 ]"
+                btn_label = "REQUER NÍVEL 1"
             elif item["can_afford"]:
                 status_color = COLOR_YELLOW
-                btn_label = "[ ENTER PARA COMPRAR ]"
+                btn_label = "COMPRAR"
             else:
                 status_color = COLOR_RED
-                btn_label = "[ SALDO INSUFICIENTE ]"
+                btn_label = "SALDO INSUFICIENTE"
 
-            surface.blit(
-                self.font_hud.render(btn_label, True, status_color),
-                (card.right - 265, card.y + 66)
-            )
+            st_surf = self.font_hud.render(btn_label, True, status_color)
+            surface.blit(st_surf, st_surf.get_rect(topright=(card.right - 20, card.y + 66)))
 
-        if return_to_session:
-            scroll_info = (
-                f"Item {selected_index + 1}/{total_items}  |  [ENTER] Comprar  |  "
-                f"[R] Retornar Direto à Partida (Sem Slides)  |  [ESC] Voltar ao Resultado"
-            )
-        else:
-            scroll_info = (
-                f"Item {selected_index + 1} de {total_items}  |  "
-                f"[SETAS CIMA/BAIXO] Navegar  |  [ENTER] Comprar  |  [ESC] Voltar ao Menu"
-            )
-        surface.blit(
-            self.font_small.render(scroll_info, True, COLOR_GREEN),
-            self.font_small.render(scroll_info, True, COLOR_GREEN).get_rect(center=(SCREEN_WIDTH // 2, 745))
+        back_btn = self.get_shop_back_button_rect()
+        back_label = "Voltar ao Resultado" if return_to_session else "Voltar"
+        self._draw_retro_button(
+            surface,
+            back_btn,
+            back_label,
+            is_selected=False,
+            variant="primary"
         )
-        self.draw_notifications(surface, start_y=690)
+        self.draw_notifications(surface, start_y=668)
 
-   # =========================================================================
-    # MODAL DE PAUSA CORRIGIDO (SEM VAZAMENTO DE TEXTO)
+    # =========================================================================
+    # MODAL DE PAUSA E MODAL DE FIM DE JOGO PADRONIZADOS
     # =========================================================================
 
     @staticmethod
@@ -1794,7 +1790,7 @@ class UIManager:
         btn_h = 50
         gap = 14
         start_x = (SCREEN_WIDTH - btn_w) // 2
-        start_y = 258
+        start_y = 264
         return [
             pygame.Rect(start_x, start_y + idx * (btn_h + gap), btn_w, btn_h)
             for idx in range(4)
@@ -1809,7 +1805,7 @@ class UIManager:
         overlay.fill((6, 9, 18, 205))
         surface.blit(overlay, (0, 0))
 
-        modal_rect = pygame.Rect(SCREEN_WIDTH // 2 - 280, 130, 560, 460)
+        modal_rect = pygame.Rect(SCREEN_WIDTH // 2 - 280, 134, 560, 430)
         pygame.draw.rect(surface, (14, 20, 36), modal_rect, border_radius=12)
         pygame.draw.rect(surface, COLOR_CYAN, modal_rect, width=3, border_radius=12)
         self._draw_retro_corner_brackets(surface, modal_rect, COLOR_GOLD)
@@ -1818,7 +1814,7 @@ class UIManager:
         surface.blit(p_surf, p_surf.get_rect(center=(SCREEN_WIDTH // 2, modal_rect.y + 50)))
 
         sub_surf = self.font_small.render(
-            "SIMULAÇÃO SUSPENSA — TEMPORIZADORES EM ESPERA",
+            "SIMULAÇÃO E TEMPORIZADORES EM ESPERA",
             True,
             COLOR_CYAN
         )
@@ -1834,41 +1830,21 @@ class UIManager:
 
         btn_rects = self.get_pause_button_rects()
         for idx, label in enumerate(self.PAUSE_BUTTON_LABELS):
-            b_rect = btn_rects[idx]
-            is_sel = idx == selected_index
-
-            if is_sel:
-                bg_col = (26, 52, 48) if idx == 0 else (28, 38, 66)
-                border_col = COLOR_GREEN if idx == 0 else COLOR_GOLD
-                txt_col = COLOR_GREEN if idx == 0 else COLOR_YELLOW
-                display_txt = f">>  {label}  <<"
-            else:
-                bg_col = (18, 24, 42)
-                border_col = COLOR_DARK_GRAY
-                txt_col = COLOR_WHITE
-                display_txt = label
-
-            pygame.draw.rect(surface, bg_col, b_rect, border_radius=8)
-            pygame.draw.rect(surface, border_col, b_rect, width=2, border_radius=8)
-
-            # Garante que qualquer rótulo caiba sempre dentro da largura interna do botão
-            lbl_surf = self.font_subtitle.render(display_txt, True, txt_col)
-            if lbl_surf.get_width() > b_rect.width - 24:
-                lbl_surf = self.font_hud.render(display_txt, True, txt_col)
-            surface.blit(lbl_surf, lbl_surf.get_rect(center=b_rect.center))
-
-        footer_hint = "[SETAS/MOUSE] Navegar  |  [ENTER/CLIQUE] Confirmar  |  [ESC/P] Continuar"
-        f_surf = self.font_small.render(footer_hint, True, COLOR_GRAY)
-        surface.blit(f_surf, f_surf.get_rect(center=(SCREEN_WIDTH // 2, modal_rect.bottom - 26)))
+            self._draw_retro_button(
+                surface,
+                btn_rects[idx],
+                label,
+                is_selected=(idx == selected_index),
+                variant="primary" if idx == 0 else "default"
+            )
 
     @staticmethod
     def get_game_over_button_rects() -> List[pygame.Rect]:
-        """Retorna os retângulos dos 5 botões do modal de Fim de Jogo."""
-        btn_w = 540
-        btn_h = 38
+        btn_w = 500
+        btn_h = 40
         gap = 8
         start_x = (SCREEN_WIDTH - btn_w) // 2
-        start_y = 458
+        start_y = 454
         return [
             pygame.Rect(start_x, start_y + idx * (btn_h + gap), btn_w, btn_h)
             for idx in range(5)
@@ -1888,21 +1864,15 @@ class UIManager:
         is_new_record: bool,
         selected_button_index: int = 0
     ) -> None:
-        """
-        Renderiza o novo modal unificado de Fim de Jogo dentro da área de combate
-        (sem sobrepor o HUD superior nem o Footer de Status inferior).
-        """
         overlay = pygame.Surface((SCREEN_WIDTH, PLAYFIELD_HEIGHT), pygame.SRCALPHA)
         overlay.fill((12, 6, 14, 215))
         surface.blit(overlay, (0, 0))
 
-        # Container principal do Modal de Fim de Jogo (inspirado na área demarcada em Fim de Jogo.png)
-        modal_rect = pygame.Rect(SCREEN_WIDTH // 2 - 310, 66, 620, 646)
+        modal_rect = pygame.Rect(SCREEN_WIDTH // 2 - 310, 62, 620, 650)
         pygame.draw.rect(surface, (14, 18, 32), modal_rect, border_radius=14)
         pygame.draw.rect(surface, COLOR_CRIMSON, modal_rect, width=3, border_radius=14)
         self._draw_retro_corner_brackets(surface, modal_rect, COLOR_GOLD, corner_len=20)
 
-        # Cabeçalho do Modal
         t_surf = self.font_title.render("FIM DE JOGO", True, COLOR_RED)
         surface.blit(t_surf, t_surf.get_rect(center=(SCREEN_WIDTH // 2, modal_rect.y + 38)))
 
@@ -1914,14 +1884,13 @@ class UIManager:
             surface.blit(rec_surf, rec_surf.get_rect(center=rec_badge.center))
         else:
             sub_surf = self.font_small.render(
-                "RELATÓRIO DE COMBATE DA MISSÃO — NAVE ABATIDA",
+                "RELATÓRIO DE COMBATE DA MISSÃO",
                 True,
                 COLOR_GRAY
             )
             surface.blit(sub_surf, sub_surf.get_rect(center=(SCREEN_WIDTH // 2, modal_rect.y + 78)))
 
-        # Painel interno estruturado de estatísticas (duas colunas alinhadas: Rótulo à esq. | Valor à dir.)
-        stats_panel = pygame.Rect(modal_rect.x + 40, modal_rect.y + 104, modal_rect.width - 80, 270)
+        stats_panel = pygame.Rect(modal_rect.x + 40, modal_rect.y + 104, modal_rect.width - 80, 268)
         pygame.draw.rect(surface, (20, 25, 42), stats_panel, border_radius=10)
         pygame.draw.rect(surface, COLOR_DARK_GRAY, stats_panel, width=2, border_radius=10)
 
@@ -1954,45 +1923,36 @@ class UIManager:
                 val_surf.get_rect(topright=(stats_panel.right - 24, row_y))
             )
 
-        # Seção de Botões de Ação do Modal de Fim de Jogo
         btn_rects = self.get_game_over_button_rects()
-        for idx, (shortcut_txt, action_txt) in enumerate(self.GAME_OVER_BUTTON_ITEMS):
-            b_rect = btn_rects[idx]
-            is_sel = idx == selected_button_index
-
-            if is_sel:
-                bg_col = (22, 50, 38) if idx == 0 else (26, 36, 62)
-                border_col = COLOR_GREEN if idx == 0 else COLOR_GOLD
-                txt_col = COLOR_GREEN if idx == 0 else COLOR_YELLOW
+        for idx, label in enumerate(self.GAME_OVER_BUTTON_LABELS):
+            if idx == 0:
+                variant = "primary"
+            elif idx == 4:
+                variant = "danger"
             else:
-                bg_col = (18, 22, 38)
-                border_col = (44, 52, 74)
-                txt_col = COLOR_GREEN if idx == 0 else COLOR_CYAN
+                variant = "default"
 
-            pygame.draw.rect(surface, bg_col, b_rect, border_radius=7)
-            pygame.draw.rect(surface, border_col, b_rect, width=2 if is_sel else 1, border_radius=7)
-
-            full_label = f"{shortcut_txt} — {action_txt}"
-            if is_sel:
-                full_label = f">>  {full_label}  <<"
-
-            b_surf = self.font_body.render(full_label, True, txt_col)
-            surface.blit(b_surf, b_surf.get_rect(center=b_rect.center))
+            self._draw_retro_button(
+                surface,
+                btn_rects[idx],
+                label,
+                is_selected=(idx == selected_button_index),
+                variant=variant,
+                preferred_font=self.font_hud
+            )
 
         self.draw_notifications(surface, start_y=36)
 
     # =========================================================================
-    # SEÇÃO DE RANKINGS REDESENHADA (PAINEL ESTRUTURADO + BOTÃO "VOLTAR")
+    # SEÇÃO DE RANKINGS PADRONIZADA
     # =========================================================================
 
     @staticmethod
     def get_high_scores_back_button_rect() -> pygame.Rect:
-        """Retorna o retângulo do botão 'Voltar' na tela de Rankings."""
         return pygame.Rect(SCREEN_WIDTH // 2 - 150, 728, 300, 46)
 
     @staticmethod
     def get_high_scores_filter_button_rect() -> pygame.Rect:
-        """Retorna o retângulo clicável da barra de alternância de filtro (TAB)."""
         return pygame.Rect(SCREEN_WIDTH // 2 - 310, 92, 620, 34)
 
     def draw_high_scores(
@@ -2002,27 +1962,24 @@ class UIManager:
         filter_label: str,
         back_button_hovered: bool = True
     ) -> None:
-        title_surf = self.font_title.render("RANKING — TOP 10 PILOTOS", True, COLOR_GOLD)
+        title_surf = self.font_title.render("RANKINGS — TOP 10 PILOTOS", True, COLOR_GOLD)
         surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 52)))
 
-        # Barra de filtro superior (Global vs Save Ativo)
         filter_rect = self.get_high_scores_filter_button_rect()
         pygame.draw.rect(surface, (16, 26, 44), filter_rect, border_radius=6)
         pygame.draw.rect(surface, COLOR_CYAN, filter_rect, width=1, border_radius=6)
         sub_surf = self.font_small.render(
-            f"Filtro Ativo: {filter_label}   |   [TAB / CLIQUE] Alternar Global / Save Ativo",
+            f"Exibindo: {filter_label}   (Alternar Filtro: Tab ou Clique)",
             True,
             COLOR_CYAN
         )
         surface.blit(sub_surf, sub_surf.get_rect(center=filter_rect.center))
 
-        # Painel principal da tabela de Ranking (isola do fundo estrelado para leitura limpa)
         table_panel = pygame.Rect(50, 140, SCREEN_WIDTH - 100, 566)
         pygame.draw.rect(surface, (12, 16, 28), table_panel, border_radius=12)
         pygame.draw.rect(surface, COLOR_DARK_GRAY, table_panel, width=2, border_radius=12)
         self._draw_retro_corner_brackets(surface, table_panel, COLOR_CYAN, corner_len=16)
 
-        # Cabeçalho das colunas com fundo próprio e coordenadas X dedicadas
         header_bg = pygame.Rect(table_panel.x + 12, table_panel.y + 12, table_panel.width - 24, 38)
         pygame.draw.rect(surface, (20, 30, 52), header_bg, border_radius=6)
         pygame.draw.rect(surface, COLOR_CYAN, header_bg, width=1, border_radius=6)
@@ -2092,7 +2049,6 @@ class UIManager:
 
                 cy = row_rect.centery
 
-                # Badge de Posição (#1 a #10)
                 badge_rect = pygame.Rect(col_rank_x - 20, cy - 14, 40, 28)
                 pygame.draw.rect(
                     surface,
@@ -2104,51 +2060,38 @@ class UIManager:
                 pos_surf = self.font_hud.render(f"#{idx + 1}", True, text_color)
                 surface.blit(pos_surf, pos_surf.get_rect(center=badge_rect.center))
 
-                # Nome do Piloto
                 pilot_name = str(row.get("player_name", "Piloto"))[:15]
                 p_surf = self.font_hud.render(pilot_name, True, text_color)
                 surface.blit(p_surf, p_surf.get_rect(midleft=(col_pilot_x, cy)))
 
-                # Pontuação
                 score_val = f"{int(row.get('score', 0))} pts"
                 s_surf = self.font_hud.render(score_val, True, COLOR_GOLD if idx == 0 else text_color)
                 surface.blit(s_surf, s_surf.get_rect(midright=(col_score_right, cy)))
 
-                # Distância
                 dist_val = f"{float(row.get('distance', 0.0)):0.1f} m"
                 d_surf = self.font_body.render(dist_val, True, COLOR_CYAN if idx < 3 else COLOR_WHITE)
                 surface.blit(d_surf, d_surf.get_rect(midright=(col_dist_right, cy)))
 
-                # Abates (Asteroides / OVNIs / Boss)
                 ast_c = int(row.get("asteroids_destroyed", 0))
                 ufo_c = int(row.get("ufos_destroyed", 0))
                 boss_c = int(row.get("bosses_defeated", 0))
                 kills_str = f"{ast_c:3d} / {ufo_c:2d} / {boss_c:1d}"
-                k_surf = self.font_body.render(kills_str, True, COLOR_PURPLE if ufo_c > 0 or boss_c > 0 else COLOR_GRAY)
+                k_surf = self.font_body.render(
+                    kills_str,
+                    True,
+                    COLOR_PURPLE if ufo_c > 0 or boss_c > 0 else COLOR_GRAY
+                )
                 surface.blit(k_surf, k_surf.get_rect(center=(col_kills_center, cy)))
 
-                # Data / Hora
                 date_str = str(row.get("played_at", ""))[:16]
                 dt_surf = self.font_small.render(date_str, True, COLOR_GRAY)
                 surface.blit(dt_surf, dt_surf.get_rect(midright=(col_date_right, cy)))
 
-        # Botão visível "Voltar"
         back_rect = self.get_high_scores_back_button_rect()
-        pygame.draw.rect(
+        self._draw_retro_button(
             surface,
-            (22, 54, 38) if back_button_hovered else (16, 26, 38),
             back_rect,
-            border_radius=8
+            "Voltar",
+            is_selected=back_button_hovered,
+            variant="primary"
         )
-        pygame.draw.rect(
-            surface,
-            COLOR_GREEN if back_button_hovered else COLOR_CYAN,
-            back_rect,
-            width=2,
-            border_radius=8
-        )
-        b_label = ">>  Voltar  <<" if back_button_hovered else "Voltar"
-        b_surf = self.font_subtitle.render(
-            b_label, True, COLOR_GREEN if back_button_hovered else COLOR_WHITE
-        )
-        surface.blit(b_surf, b_surf.get_rect(center=back_rect.center))

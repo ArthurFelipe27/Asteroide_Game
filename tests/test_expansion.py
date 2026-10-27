@@ -484,3 +484,43 @@ class TestShipCustomizationPauseModalAndCollisionPerformance(unittest.TestCase):
         self.game.pause_gameplay()
         self.game._execute_pause_modal_action(3)
         self.assertEqual(self.game.state, "MENU")
+
+    def test_keyboard_grid_and_vertical_navigation_single_keypress(self) -> None:
+        # 1. Menu com 10 opções (save novo sem progresso): 5 linhas x 2 colunas
+        self.game.save_manager.create_save(1, "KeyNav")
+        self.game.return_to_lobby()
+        opts_10 = self.game.get_main_menu_items()
+        self.assertEqual(len(opts_10), 10)
+        self.assertEqual(self.game.menu_index, 0)
+
+        # Seta para baixo desce imediatamente para a linha 2 na mesma coluna (índice 2)
+        down_event = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_DOWN)
+        self.game._handle_menu_events(down_event)
+        self.assertEqual(self.game.menu_index, 2)
+
+        # Seta para a direita move para a coluna da direita na mesma linha (índice 3)
+        right_event = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT)
+        self.game._handle_menu_events(right_event)
+        self.assertEqual(self.game.menu_index, 3)
+
+        # Seta para cima sobe para a linha 1 na mesma coluna (índice 1)
+        up_event = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_UP)
+        self.game._handle_menu_events(up_event)
+        self.assertEqual(self.game.menu_index, 1)
+
+        # Seta para a esquerda volta para a coluna da esquerda (índice 0)
+        left_event = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_LEFT)
+        self.game._handle_menu_events(left_event)
+        self.assertEqual(self.game.menu_index, 0)
+
+        # 2. Menu com 11 opções (com 'Continuar Save' habilitado e 'Sair' centralizado no índice 10)
+        self.game.open_phase_select_screen()
+        self.game.select_phase_and_start_intro()
+        self.game.return_to_lobby()
+        opts_11 = self.game.get_main_menu_items()
+        self.assertEqual(len(opts_11), 11)
+
+        # Estando no índice 9 (penúltima linha, coluna direita), Seta para Baixo alcança o item 10 ('Sair')
+        self.game.menu_index = 9
+        self.game._handle_menu_events(down_event)
+        self.assertEqual(self.game.menu_index, 10)

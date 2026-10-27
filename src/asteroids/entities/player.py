@@ -2,12 +2,12 @@
 Módulo da entidade Player (Nave Espacial controlada pelo jogador).
 Renderiza o sprite em pixel art correspondente à cor selecionada pelo jogador,
 mantendo física inercial, rotação sem suavização, escudo, armas com superaquecimento,
-vida extra e poder sônico.
+vida extra, poder sônico e suporte híbrido a Teclado e Mouse.
 """
 
 import math
 import random
-from typing import List, Optional
+from typing import List, Optional, Tuple
 import pygame
 from asteroids.core.settings import (
     SCREEN_WIDTH,
@@ -35,6 +35,10 @@ from asteroids.ui.shop import ShopManager
 
 class Player(pygame.sprite.Sprite):
     """Representa a nave do jogador com sprite em pixel art customizável e subsistemas integrados."""
+
+    MOUSE_DEADZONE_RADIUS = 28.0
+    MOUSE_SLOWDOWN_RADIUS = 110.0
+    MOUSE_ALIGN_TOLERANCE_DEG = 55.0
 
     def __init__(self, ship_color: str = DEFAULT_SHIP_COLOR_KEY) -> None:
         super().__init__()
@@ -119,7 +123,49 @@ class Player(pygame.sprite.Sprite):
         rad = math.radians(self.angle)
         return pygame.Vector2(math.cos(rad), math.sin(rad))
 
-    def handle_Update(self, dt: float, keys: pygame.key.ScancodeWrapper) -> float:
+    def _apply_mouse_guidance(
+        self,
+        dt: float,
+        mouse_target: Tuple[float, float]
+    ) -> None:
+        """
+        Orienta suavemente o ângulo da nave para o cursor (respeitando PLAYER_ROTATION_SPEED)
+        e aplica propulsão gradual (respeitando PLAYER_ACCELERATION e PLAYER_MAX_SPEED)
+        sem teletransporte e sem oscilações quando próxima ao cursor.
+        """
+        tx = max(0.0, min(float(SCREEN_WIDTH), float(mouse_target[0])))
+        ty = max(0.0, min(float(SCREEN_HEIGHT), float(mouse_target[1])))
+        to_cursor = pygame.Vector2(tx - self.pos.x, ty - self.pos.y)
+        dist = to_cursor.length()
+
+        if dist < 4.0:
+            return
+
+        target_angle = math.degrees(math.atan2(to_cursor.y, to_cursor.x)) % 360.0
+        angle_diff = (target_angle - self.angle + 180.0) % 360.0 - 180.0
+        max_rot_step = PLAYER_ROTATION_SPEED * dt
+
+        if abs(angle_diff) <= max_rot_step:
+            self.angle = target_angle
+        elif angle_diff > 0.0:
+            self.angle = (self.angle + max_rot_step) % 360.0
+        else:
+            self.angle = (self.angle - max_rot_step) % 360.0
+
+        # Aciona propulsão quando fora da zona morta e razoavelmente alinhado ao cursor
+        if dist > self.MOUSE_DEADZONE_RADIUS and abs(angle_diff) <= self.MOUSE_ALIGN_TOLERANCE_DEG:
+            thrust_scale = min(1.0, (dist - self.MOUSE_DEADZONE_RADIUS) / self.MOUSE_SLOWDOWN_RADIUS)
+            thrust_scale = max(0.35, thrust_scale)
+            self.velocity += self.forward_vector * (PLAYER_ACCELERATION * thrust_scale * dt)
+            self.is_thrusting = True
+
+    def handle_Update(
+        self,
+        dt: float,
+        keys: pygame.key.ScancodeWrapper,
+        mouse_target: Optional[Tuple[float, float]] = None,
+        mouse_control_active: bool = False
+    ) -> float:
         if not self.alive_status:
             return 0.0
 
@@ -132,17 +178,25 @@ class Player(pygame.sprite.Sprite):
         if self.shoot_timer > 0.0:
             self.shoot_timer = max(0.0, self.shoot_timer - dt)
 
-        if keys[pygame.K_a] or keys[pygame.K_LEFT]:
+        kb_left = bool(keys[pygame.K_a] or keys[pygame.K_LEFT])
+        kb_right = bool(keys[pygame.K_d] or keys[pygame.K_RIGHT])
+        kb_up = bool(keys[pygame.K_w] or keys[pygame.K_UP])
+        kb_down = bool(keys[pygame.K_s] or keys[pygame.K_DOWN])
+        using_keyboard_now = kb_left or kb_right or kb_up or kb_down
+
+        if kb_left:
             self.angle = (self.angle - PLAYER_ROTATION_SPEED * dt) % 360.0
-        if keys[pygame.K_d] or keys[pygame.K_RIGHT]:
+        if kb_right:
             self.angle = (self.angle + PLAYER_ROTATION_SPEED * dt) % 360.0
 
         self.is_thrusting = False
-        if keys[pygame.K_w] or keys[pygame.K_UP]:
+        if kb_up:
             self.velocity += self.forward_vector * (PLAYER_ACCELERATION * dt)
             self.is_thrusting = True
-        elif keys[pygame.K_s] or keys[pygame.K_DOWN]:
+        elif kb_down:
             self.velocity -= self.forward_vector * (PLAYER_ACCELERATION * 0.55 * dt)
+        elif mouse_control_active and not using_keyboard_now and mouse_target is not None:
+            self._apply_mouse_guidance(dt, mouse_target)
 
         if self.velocity.length() > PLAYER_MAX_SPEED:
             self.velocity.scale_to_length(PLAYER_MAX_SPEED)

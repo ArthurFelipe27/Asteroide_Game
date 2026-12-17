@@ -17,6 +17,7 @@ from asteroids.core.settings import (
 )
 from asteroids.entities.asteroid import Asteroid
 from asteroids.entities.boss import AsteroidBoss
+from asteroids.systems.collision_system import toroidal_distance_sq
 
 
 class SonicWaveEffect:
@@ -153,17 +154,13 @@ class SonicPowerSystem:
         )
 
         # Identifica asteroides comuns dentro do alcance (sem duplicar a mesma instância)
-        seen_ids = set()
         hit_asteroids: List[Asteroid] = []
         for ast in list(asteroids_group):
-            if getattr(ast, "dissolving", False):
+            if getattr(ast, "dissolving", False) or getattr(ast, "is_destroyed", False):
                 continue
-            ast_id = id(ast)
-            if ast_id in seen_ids:
-                continue
-            # Considera a borda do asteroide dentro do raio da onda sônica
-            if ship_pos.distance_to(ast.pos) <= (self.effect_radius + ast.radius):
-                seen_ids.add(ast_id)
+            # Considera a borda do asteroide dentro do raio da onda sônica (com geometria toroidal)
+            max_dist = self.effect_radius + ast.radius
+            if toroidal_distance_sq(ship_pos, ast.pos) <= (max_dist * max_dist):
                 hit_asteroids.append(ast)
 
         # Se o Asteroid Boss estiver ativo na batalha, aplica 100 HP de dano uma única vez

@@ -61,6 +61,7 @@ class Player(pygame.sprite.Sprite):
             ship_color if ship_color in VALID_SHIP_COLOR_KEYS else DEFAULT_SHIP_COLOR_KEY
         )
         self.base_sprite = self.assets.get_ship_sprite(self.ship_color, target_diameter=46)
+        self._last_render_state: Optional[Tuple[int, bool, int, str]] = None
 
         surface_size = 68
         self.image = pygame.Surface((surface_size, surface_size), pygame.SRCALPHA)
@@ -77,6 +78,7 @@ class Player(pygame.sprite.Sprite):
         )
         self.ship_color = safe_color
         self.base_sprite = self.assets.get_ship_sprite(self.ship_color, target_diameter=46)
+        self._last_render_state = None
         self._render_ship()
         return self.ship_color
 
@@ -115,8 +117,9 @@ class Player(pygame.sprite.Sprite):
         self.extra_life.reset(available_units=loadout["extra_life_units"])
         self.sonic_power.reset(unlocked=loadout["sonic_unlocked"])
 
+        self._last_render_state = None
         self._render_ship()
-        self.rect.center = (round(self.pos.x), round(self.pos.y))
+        self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
 
     @property
     def forward_vector(self) -> pygame.Vector2:
@@ -221,7 +224,7 @@ class Player(pygame.sprite.Sprite):
             self.pos.y = 0
 
         self._render_ship()
-        self.rect.center = (round(self.pos.x), round(self.pos.y))
+        self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
         return pixels_moved
 
     def try_shoot(self) -> List[Projectile]:
@@ -259,8 +262,20 @@ class Player(pygame.sprite.Sprite):
             return
 
         if self.base_sprite is not None:
-            snapped_angle = round(self.angle / 2.0) * 2.0
-            rotated_ship = pygame.transform.rotate(self.base_sprite, -snapped_angle)
+            snapped_angle = int(round(self.angle / 2.0) * 2) % 360
+            # Sprites ship_vanguard_*.png são desenhados apontando para cima (-90°);
+            # somar +90° alinha o nariz da nave exatamente com forward_vector.
+            visual_angle = (snapped_angle + 90) % 360
+            render_state = (visual_angle, self.is_thrusting, self.weapon.level, self.ship_color)
+            if not self.is_thrusting and render_state == self._last_render_state:
+                return
+            self._last_render_state = render_state
+
+            rotated_ship = self.assets.get_rotated_sprite(
+                f"ship_{self.ship_color}", 46, visual_angle
+            )
+            if rotated_ship is None:
+                rotated_ship = pygame.transform.rotate(self.base_sprite, -visual_angle)
 
             canvas_w = max(68, rotated_ship.get_width() + 16)
             canvas_h = max(68, rotated_ship.get_height() + 16)

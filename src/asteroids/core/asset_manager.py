@@ -9,7 +9,16 @@ from pathlib import Path
 from typing import Dict, Tuple, Optional, List
 import pygame
 
-from asteroids.core.paths import PROJECT_ROOT, SPRITES_DIR
+from asteroids.core.paths import (
+    PROJECT_ROOT,
+    ASSETS_DIR,
+    SPRITES_DIR,
+    SPRITES_NAVES_DIR,
+    SPRITES_ASTEROIDES_DIR,
+    SPRITES_UFOS_DIR,
+    SPRITES_BOSS_DIR,
+    SPRITES_ITENS_DIR,
+)
 from asteroids.core.settings import DEFAULT_SHIP_COLOR_KEY, VALID_SHIP_COLOR_KEYS
 
 
@@ -20,71 +29,83 @@ class AssetManager:
 
     SPRITE_PATHS: Dict[str, List[Path]] = {
         "player": [
+            SPRITES_NAVES_DIR / "ship_vanguard_orange.png",
+            ASSETS_DIR / "ship_vanguard_orange.png",
             SPRITES_DIR / "player" / "Nave.png",
-            SPRITES_DIR / "player" / "Nave.jpg",
-            PROJECT_ROOT / "Nave.png",
-            PROJECT_ROOT / "Nave.jpg"
         ],
         "ship_Nave.png": [
+            SPRITES_NAVES_DIR / "ship_vanguard_orange.png",
+            ASSETS_DIR / "ship_vanguard_orange.png",
             SPRITES_DIR / "player" / "Nave.png",
-            SPRITES_DIR / "player" / "Nave.jpg",
-            PROJECT_ROOT / "Nave.png"
         ],
         "ship_Nave_Vermlho.png": [
-            SPRITES_DIR / "player" / "Nave_Vermlho.png",
+            SPRITES_NAVES_DIR / "ship_vanguard_red.png",
+            ASSETS_DIR / "ship_vanguard_red.png",
             SPRITES_DIR / "player" / "Nave-Vermelho.png",
-            SPRITES_DIR / "player" / "Nave_Vermelho.png",
-            PROJECT_ROOT / "Nave_Vermlho.png",
-            PROJECT_ROOT / "Nave-Vermelho.png"
         ],
         "ship_Nave_Azul.png": [
-            SPRITES_DIR / "player" / "Nave_Azul.png",
+            SPRITES_NAVES_DIR / "ship_vanguard_blue.png",
+            ASSETS_DIR / "ship_vanguard_blue.png",
             SPRITES_DIR / "player" / "Nave-Azul.png",
-            PROJECT_ROOT / "Nave_Azul.png",
-            PROJECT_ROOT / "Nave-Azul.png"
         ],
         "ship_Nave_Verde.png": [
-            SPRITES_DIR / "player" / "Nave_Verde.png",
+            SPRITES_NAVES_DIR / "ship_vanguard_green.png",
+            ASSETS_DIR / "ship_vanguard_green.png",
             SPRITES_DIR / "player" / "Nave-Verde.png",
-            PROJECT_ROOT / "Nave_Verde.png",
-            PROJECT_ROOT / "Nave-Verde.png"
         ],
         "ship_Nave_Roxo.png": [
-            SPRITES_DIR / "player" / "Nave_Roxo.png",
+            SPRITES_NAVES_DIR / "ship_vanguard_purple.png",
+            ASSETS_DIR / "ship_vanguard_purple.png",
             SPRITES_DIR / "player" / "Nave-Roxo.png",
-            PROJECT_ROOT / "Nave_Roxo.png",
-            PROJECT_ROOT / "Nave-Roxo.png"
+        ],
+        "ship_Nave_Amarelo.png": [
+            SPRITES_NAVES_DIR / "ship_vanguard_yellow.png",
+            ASSETS_DIR / "ship_vanguard_yellow.png",
         ],
         "asteroid_large": [
-            SPRITES_DIR / "asteroids" / "Asteroide_Grande.jpg",
+            SPRITES_ASTEROIDES_DIR / "asteroid_large_a.png",
+            ASSETS_DIR / "asteroid_large_a.png",
             SPRITES_DIR / "asteroids" / "Asteroide_Grande.png",
-            PROJECT_ROOT / "Asteroide_Grande.jpg",
-            PROJECT_ROOT / "Asteroide_Grande.png"
         ],
+        "asteroid_large_a": [SPRITES_ASTEROIDES_DIR / "asteroid_large_a.png", SPRITES_DIR / "asteroids" / "Asteroide_Grande.png"],
+        "asteroid_large_b": [SPRITES_ASTEROIDES_DIR / "asteroid_large_b.png", SPRITES_DIR / "asteroids" / "Asteroide_Grande.png"],
+        "asteroid_large_c": [SPRITES_ASTEROIDES_DIR / "asteroid_large_c.png", SPRITES_DIR / "asteroids" / "Asteroide_Grande.png"],
         "asteroid_medium": [
-            SPRITES_DIR / "asteroids" / "Asteroide_Medio.jpg",
+            SPRITES_ASTEROIDES_DIR / "asteroid_medium_a.png",
+            ASSETS_DIR / "asteroid_medium_a.png",
             SPRITES_DIR / "asteroids" / "Asteroide_Medio.png",
-            PROJECT_ROOT / "Asteroide_Medio.jpg",
-            PROJECT_ROOT / "Asteroide_Medio.png"
         ],
+        "asteroid_medium_a": [SPRITES_ASTEROIDES_DIR / "asteroid_medium_a.png", SPRITES_DIR / "asteroids" / "Asteroide_Medio.png"],
+        "asteroid_medium_b": [SPRITES_ASTEROIDES_DIR / "asteroid_medium_b.png", SPRITES_DIR / "asteroids" / "Asteroide_Medio.png"],
+        "asteroid_medium_c": [SPRITES_ASTEROIDES_DIR / "asteroid_medium_c.png", SPRITES_DIR / "asteroids" / "Asteroide_Medio.png"],
         "asteroid_small": [
-            SPRITES_DIR / "asteroids" / "Asteroide_Pequeno.jpg",
+            SPRITES_ASTEROIDES_DIR / "asteroid_small_a.png",
+            ASSETS_DIR / "asteroid_small_a.png",
             SPRITES_DIR / "asteroids" / "Asteroide_Pequeno.png",
-            PROJECT_ROOT / "Asteroide_Pequeno.jpg",
-            PROJECT_ROOT / "Asteroide_Pequeno.png"
         ],
+        "asteroid_small_a": [SPRITES_ASTEROIDES_DIR / "asteroid_small_a.png", SPRITES_DIR / "asteroids" / "Asteroide_Pequeno.png"],
+        "asteroid_small_b": [SPRITES_ASTEROIDES_DIR / "asteroid_small_b.png", SPRITES_DIR / "asteroids" / "Asteroide_Pequeno.png"],
+        "asteroid_small_c": [SPRITES_ASTEROIDES_DIR / "asteroid_small_c.png", SPRITES_DIR / "asteroids" / "Asteroide_Pequeno.png"],
         "ufo": [
+            SPRITES_UFOS_DIR / "enemy_ufo_raider.png",
+            ASSETS_DIR / "enemy_ufo_raider.png",
             SPRITES_DIR / "enemies" / "UFO.png",
-            SPRITES_DIR / "enemies" / "UFO.jpg",
-            PROJECT_ROOT / "UFO.png",
-            PROJECT_ROOT / "UFO.jpg"
         ],
         "boss": [
-            SPRITES_DIR / "boss" / "Asteroide_Boss.jpg",
-            SPRITES_DIR / "boss" / "Asteroide_Boss.png",
-            PROJECT_ROOT / "Asteroide_Boss.jpg",
-            PROJECT_ROOT / "Asteroide_Boss.png"
-        ]
+            SPRITES_BOSS_DIR / "asteroid_boss_cracked.png",
+            ASSETS_DIR / "asteroid_boss_cracked.png",
+            SPRITES_BOSS_DIR / "Asteroide_Boss.png",
+        ],
+        "item_fragment_purple": [SPRITES_ITENS_DIR / "item_fragment_purple.png", ASSETS_DIR / "item_fragment_purple.png"],
+        "item_weapon_upgrade": [SPRITES_ITENS_DIR / "item_weapon_upgrade.png", ASSETS_DIR / "item_weapon_upgrade.png"],
+        "item_coin_01": [SPRITES_ITENS_DIR / "item_coin_01.png", ASSETS_DIR / "item_coin_01.png"],
+        "item_coin_02": [SPRITES_ITENS_DIR / "item_coin_02.png", ASSETS_DIR / "item_coin_02.png"],
+        "item_coin_03": [SPRITES_ITENS_DIR / "item_coin_03.png", ASSETS_DIR / "item_coin_03.png"],
+        "item_coin_04": [SPRITES_ITENS_DIR / "item_coin_04.png", ASSETS_DIR / "item_coin_04.png"],
+        "item_coin_05": [SPRITES_ITENS_DIR / "item_coin_05.png", ASSETS_DIR / "item_coin_05.png"],
+        "item_coin_06": [SPRITES_ITENS_DIR / "item_coin_06.png", ASSETS_DIR / "item_coin_06.png"],
+        "item_coin_07": [SPRITES_ITENS_DIR / "item_coin_07.png", ASSETS_DIR / "item_coin_07.png"],
+        "item_coin_08": [SPRITES_ITENS_DIR / "item_coin_08.png", ASSETS_DIR / "item_coin_08.png"],
     }
 
     def __init__(self) -> None:

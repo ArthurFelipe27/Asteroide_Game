@@ -61,10 +61,17 @@ class Asteroid(pygame.sprite.Sprite):
         self._last_snapped_angle: Optional[int] = None
 
         self.assets = AssetManager.get_instance()
-        self.sprite_key = self.CATEGORY_SPRITE_KEY.get(category, "asteroid_large")
+        base_key = self.CATEGORY_SPRITE_KEY.get(category, "asteroid_large")
+        variant = random.choice(("a", "b", "c"))
+        self.sprite_key = f"{base_key}_{variant}"
         self.base_sprite = self.assets.get_sprite(
             self.sprite_key, target_diameter=self.radius * 2, keep_aspect=True
         )
+        if self.base_sprite is None:
+            self.sprite_key = base_key
+            self.base_sprite = self.assets.get_sprite(
+                self.sprite_key, target_diameter=self.radius * 2, keep_aspect=True
+            )
         self.local_polygon = self._generate_irregular_polygon()
 
         self.dissolving = False
@@ -177,25 +184,37 @@ class Asteroid(pygame.sprite.Sprite):
         self._render_asteroid()
         self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
 
-    def split(self) -> List["Asteroid"]:
+    def split(self, avoid_pos: Optional[pygame.Vector2] = None) -> List["Asteroid"]:
         next_cat = self.config["next_category"]
         split_count = int(self.config["split_count"])
         if not next_cat or split_count <= 0:
             return []
 
         fragments: List[Asteroid] = []
-        base_direction = (
-            self.velocity.normalize()
-            if self.velocity.length_squared() > 0
-            else pygame.Vector2(1, 0)
-        )
+        if avoid_pos is not None:
+            away = self.pos - avoid_pos
+            if away.length_squared() > 0:
+                base_direction = away.normalize()
+            else:
+                base_direction = (
+                    self.velocity.normalize()
+                    if self.velocity.length_squared() > 0
+                    else pygame.Vector2(1, 0)
+                )
+        else:
+            base_direction = (
+                self.velocity.normalize()
+                if self.velocity.length_squared() > 0
+                else pygame.Vector2(1, 0)
+            )
 
         next_cfg = ASTEROID_CATEGORIES[next_cat]
+        offset_dist = self.radius * (0.65 if avoid_pos is not None else 0.35)
         for i in range(split_count):
             deflection = random.uniform(22.0, 55.0) * (1 if i % 2 == 0 else -1)
             new_dir = base_direction.rotate(deflection)
             new_speed = random.uniform(next_cfg["min_speed"], next_cfg["max_speed"])
-            offset = new_dir * (self.radius * 0.35)
+            offset = new_dir * offset_dist
             fragment = Asteroid(
                 category=next_cat,
                 position=self.pos + offset,

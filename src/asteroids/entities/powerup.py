@@ -7,6 +7,7 @@ import math
 import random
 from typing import Optional
 import pygame
+from asteroids.core.asset_manager import AssetManager
 from asteroids.core.settings import (
     SCREEN_WIDTH,
     SCREEN_HEIGHT,
@@ -56,13 +57,22 @@ class PowerUp(pygame.sprite.Sprite):
         self.angle = 0.0
         self.collected: bool = False
 
-        size = self.radius * 3
+        size = self.radius * 3 + 6
         self.image = pygame.Surface((size, size), pygame.SRCALPHA)
         self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
+        self.base_sprite: Optional[pygame.Surface] = None
+        if powerup_type in ("double_shot", "triple_shot"):
+            self.base_sprite = AssetManager.get_instance().get_sprite(
+                "item_weapon_upgrade", target_diameter=30, keep_aspect=True
+            )
+        self._symbol_surf: Optional[pygame.Surface] = None
+        if pygame.font.get_init():
+            font = pygame.font.SysFont("consolas", 13, bold=True)
+            self._symbol_surf = font.render(self.info["symbol"], True, COLOR_WHITE)
         self._render_art()
 
     def _render_art(self) -> None:
-        """Desenha o ícone do power-up com borda pulsante e símbolo identificador."""
+        """Desenha o ícone do power-up com aura pulsante, losango e símbolo identificador."""
         self.image.fill((0, 0, 0, 0))
         center = (self.image.get_width() // 2, self.image.get_height() // 2)
         color = self.info["color"]
@@ -71,22 +81,61 @@ class PowerUp(pygame.sprite.Sprite):
         if self.lifetime - self.age < 3.0:
             alpha_mult = max(0.2, (math.sin(self.age * 12.0) + 1.0) / 2.0)
 
+        pulse = 1.0 + 0.08 * math.sin(self.age * 7.0)
+        eff_r = self.radius * pulse
         pts = []
         for i in range(4):
             th = math.radians(self.angle + i * 90)
             pts.append(
                 (
-                    center[0] + math.cos(th) * self.radius,
-                    center[1] + math.sin(th) * self.radius
+                    center[0] + math.cos(th) * eff_r,
+                    center[1] + math.sin(th) * eff_r
                 )
             )
 
-        c_fill = (color[0], color[1], color[2], int(50 * alpha_mult))
+        aura_r = int(self.radius + 3 + 2 * math.sin(self.age * 6.0))
+        pygame.draw.circle(
+            self.image,
+            (color[0], color[1], color[2], int(48 * alpha_mult)),
+            center,
+            aura_r
+        )
+        pygame.draw.circle(
+            self.image,
+            (color[0], color[1], color[2], int(200 * alpha_mult)),
+            center,
+            aura_r,
+            1
+        )
+
+        if self.base_sprite is not None:
+            spr = self.base_sprite
+            if alpha_mult < 0.99:
+                spr = spr.copy()
+                spr.set_alpha(int(255 * alpha_mult))
+            self.image.blit(spr, spr.get_rect(center=center))
+            if self._symbol_surf is not None:
+                sym = self._symbol_surf
+                if alpha_mult < 0.99:
+                    sym = sym.copy()
+                    sym.set_alpha(int(255 * alpha_mult))
+                self.image.blit(sym, sym.get_rect(center=(center[0], center[1] + 10)))
+            return
+
+        c_fill = (color[0], color[1], color[2], int(75 * alpha_mult))
         c_stroke = (color[0], color[1], color[2], int(255 * alpha_mult))
 
         pygame.draw.polygon(self.image, c_fill, pts)
         pygame.draw.polygon(self.image, c_stroke, pts, 2)
-        pygame.draw.circle(self.image, COLOR_WHITE, center, 3)
+
+        if self._symbol_surf is not None:
+            sym = self._symbol_surf
+            if alpha_mult < 0.99:
+                sym = sym.copy()
+                sym.set_alpha(int(255 * alpha_mult))
+            self.image.blit(sym, sym.get_rect(center=center))
+        else:
+            pygame.draw.circle(self.image, COLOR_WHITE, center, 3)
 
     def update(self, dt: float) -> None:
         """Atualiza a rotação, envelhece o item e remove-o ao expirar."""

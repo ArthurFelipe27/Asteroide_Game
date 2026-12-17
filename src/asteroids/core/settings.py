@@ -84,8 +84,8 @@ ASTEROID_CATEGORIES = {
         "radius": 46,
         "min_speed": 55.0,
         "max_speed": 105.0,
-        "points": 8,
-        "coins": 4,
+        "points": 15,
+        "coins": 8,
         "next_category": "medium",
         "split_count": 2,
         "color": (175, 180, 195),
@@ -95,8 +95,8 @@ ASTEROID_CATEGORIES = {
         "radius": 26,
         "min_speed": 110.0,
         "max_speed": 175.0,
-        "points": 4,
-        "coins": 2,
+        "points": 9,
+        "coins": 5,
         "next_category": "small",
         "split_count": 2,
         "color": (210, 195, 165),
@@ -106,7 +106,7 @@ ASTEROID_CATEGORIES = {
         "radius": 13,
         "min_speed": 180.0,
         "max_speed": 265.0,
-        "points": 2,
+        "points": 3,
         "coins": 1,
         "next_category": None,
         "split_count": 0,
@@ -125,7 +125,7 @@ SAFE_SPAWN_RADIUS = 180.0
 MAX_SAVE_SLOTS = 3
 INITIAL_PROFILE_COINS = 0
 
-COIN_MAP_VALUE = 1
+COIN_MAP_VALUE = 50
 COIN_DISTANCE_MILESTONE_STEP = 100
 COIN_DISTANCE_REWARD = 2
 COIN_MATCH_COMPLETION_BONUS = 0
@@ -236,8 +236,8 @@ UFO_SPAWN_MAX_INTERVAL = 14.0
 MAX_ACTIVE_UFOS = 2
 UFO_SHOOT_BASE_INTERVAL = 2.1
 UFO_SHOOT_MIN_INTERVAL = 1.05
-UFO_POINTS_REWARD = 15
-UFO_COINS_REWARD = 5
+UFO_POINTS_REWARD = 50
+UFO_COINS_REWARD = 20
 
 ENEMY_PROJECTILE_SPEED = 330.0
 ENEMY_PROJECTILE_RADIUS = 5
@@ -267,8 +267,8 @@ BOSS_PHASE1_DEBRIS_COUNT = 2
 BOSS_PHASE2_ATTACK_INTERVAL = 1.3
 BOSS_PHASE2_DEBRIS_COUNT = 4
 
-BOSS_REWARD_POINTS = 500
-BOSS_REWARD_COINS = 100
+BOSS_REWARD_POINTS = 850
+BOSS_REWARD_COINS = 500
 BOSS_REWARD_EVENT_KEY = "boss_defeated"
 
 # =====================================================================
@@ -298,7 +298,7 @@ DEBRIS_DANCE_PROXIMITY_MARGIN = 48.0        # Margem de quase-colisão além da 
 DEBRIS_DANCE_EXIT_HYSTERESIS = 28.0         # Margem extra de afastamento para concluir a passagem
 
 # =====================================================================
-# PERSONALIZAÇÃO DE CORES DA NAVE (5 OPÇÕES OFICIAIS)
+# PERSONALIZAÇÃO DE CORES DA NAVE (6 OPÇÕES OFICIAIS)
 # =====================================================================
 
 DEFAULT_SHIP_COLOR_KEY = "Nave.png"
@@ -307,32 +307,38 @@ SHIP_COLOR_OPTIONS = [
     {
         "key": "Nave.png",
         "name": "Laranja Padrão",
-        "filename": "Nave.png",
+        "filename": "ship_vanguard_orange.png",
         "preview_rgb": (255, 130, 30)
     },
     {
         "key": "Nave_Vermlho.png",
         "name": "Vermelho",
-        "filename": "Nave_Vermlho.png",
+        "filename": "ship_vanguard_red.png",
         "preview_rgb": (255, 65, 65)
     },
     {
         "key": "Nave_Azul.png",
         "name": "Azul",
-        "filename": "Nave_Azul.png",
+        "filename": "ship_vanguard_blue.png",
         "preview_rgb": (60, 150, 255)
     },
     {
         "key": "Nave_Verde.png",
         "name": "Verde",
-        "filename": "Nave_Verde.png",
+        "filename": "ship_vanguard_green.png",
         "preview_rgb": (50, 225, 110)
     },
     {
         "key": "Nave_Roxo.png",
         "name": "Roxo",
-        "filename": "Nave_Roxo.png",
+        "filename": "ship_vanguard_purple.png",
         "preview_rgb": (185, 80, 255)
+    },
+    {
+        "key": "Nave_Amarelo.png",
+        "name": "Amarelo",
+        "filename": "ship_vanguard_yellow.png",
+        "preview_rgb": (255, 215, 0)
     }
 ]
 

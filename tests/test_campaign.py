@@ -30,28 +30,34 @@ class TestCampaignPrologueAndStoryIntro(unittest.TestCase):
         self.assertEqual(phase_1.title, "O Cerco de Pedra")
         self.assertEqual(
             phase_1.cover_image_path,
-            "assets/sprites/campaign/phase_1/Fase-1.jpg"
+            "assets/sprites/cenas_historia/Fase-1.jpg"
         )
         self.assertEqual(len(phase_1.slides), 7)
 
+        expected_slide_paths = [
+            "assets/sprites/cenas_historia/intro_01_colapso_terra_16x9_a0bd84a7.jpg",
+            "assets/sprites/cenas_historia/intro_02_conselho_echo7_16x9_d97b25ae.jpg",
+            "assets/sprites/cenas_historia/intro_03_estaleiros_arcas_16x9_93f5059c.jpg",
+            "assets/sprites/cenas_historia/intro_04_embarque_exodo_16x9_07fe2665.jpg",
+            "assets/sprites/cenas_historia/intro_05_cinturao_asteroides_16x9_25abc4e6.jpg",
+            "assets/sprites/cenas_historia/intro_06_emboscada_ovnis_16x9_f0a42787.jpg",
+            "assets/sprites/cenas_historia/intro_07_vanguarda_ataque_16x9_2f507c91.jpg",
+        ]
         for idx in range(1, 8):
             slide = phase_1.slides[idx - 1]
             self.assertEqual(slide.index, idx)
-            self.assertEqual(
-                slide.image_path,
-                f"assets/sprites/campaign/phase_1/Slide-{idx}_Fase-1.jpg"
-            )
+            self.assertEqual(slide.image_path, expected_slide_paths[idx - 1])
 
     def test_all_seven_slide_texts_preserved_verbatim(self) -> None:
         phase_1 = self.campaign.get_phase_by_id("phase_1")
         expected_texts = [
-            "O avanço da exploração espacial não foi suficiente para salvar a humanidade de si mesma. O esgotamento predatório de recursos culminou em uma guerra nuclear devastadora, transformando a Terra em uma carcaça radioativa estéril.",
-            "Das cinzas do velho mundo, as nações sobreviventes forjaram a Frota de Colonização. O destino: Echo-7, um exoplaneta habitável e intocado, porém localizado nos confins do espaço profundo.",
-            "Para cruzar essa distância colossal, a engenharia humana deu vida a três supernaves colossais — as Arcas: Santa Maria, Pandora e Yggdrasil. Todas impulsionadas e blindadas por Neocromo, um metal denso e prateado extraído até a última gota das profundezas de Marte.",
-            "O trajeto obrigatório exigia cruzar o denso Cinturão de Asteroides, entre as órbitas de Marte e Júpiter. Um território caótico de silêncio e rochas milenares... e o esconderijo ideal para abutres espaciais.",
-            "Sabendo que as Arcas carregavam as últimas reservas de Neocromo da humanidade, clãs de Piratas Cibernéticos montaram uma emboscada silenciosa, infiltrando-se camuflados entre as rochas do cinturão.",
-            "O massacre foi fulminante. A Santa Maria e a Pandora foram partidas ao meio e abatidas no vácuo. A capitânia Yggdrasil sofreu danos catastróficos em seus escudos e propulsores. Na retaguarda, o esquadrão de escolta humana foi quase inteiramente obliterado pelo fogo pesado de uma monstruosa nave-capitânia pirata, disfarçada sob a casca de um asteroide escarlate.",
-            "Um único piloto conseguiu manobrar através da tempestade de fogo e estilhaços: Tadano Silva. Sozinho nos controles de sua nave de assalto, sua missão não é mais apenas sobreviver — é aniquilar a fortaleza escarlate e impedir a aniquilação da última esperança da Terra."
+            "Após séculos de exploração implacável, a Terra entrou em colapso. Sem recursos naturais e tomada por guerras de escassez, nosso planeta natal tornou-se uma casca árida vista da órbita. A sobrevivência da humanidade exigia abandonar o berço que nós mesmos destruímos.",
+            "Diante do fim iminente, os últimos cientistas e líderes mundiais se reuniram em uma aliança de emergência. Nos mapas estelares, encontraram uma última esperança: Echo-7, um planeta fértil e semelhante à Terra no distante Sistema Echo, capaz de abrigar um novo recomeço.",
+            "Usando os últimos metais e reservas de energia do planeta, estaleiros orbitais ergueram as Arcas Colônias. Essas colossais naves de transporte foram projetadas para atravessar o espaço profundo e carregar o futuro da civilização humana rumo ao Sistema Echo.",
+            "Sob céus acinzentados, multidões deixaram para trás cidades em ruínas para embarcar nas Arcas. Cada família carregava apenas memórias e a promessa de não repetir em Echo-7 a ganância que condenou a Terra. Com os motores acesos, a frota partiu rumo ao desconhecido.",
+            "No meio da travessia, a rota rumo a Echo-7 cruzou um denso e instável cinturão de asteroides. Rochas gigantescas e detritos em alta velocidade cercaram as Arcas, transformando cada quilômetro do corredor espacial em um campo minado mortal para as naves civis.",
+            "Como se o cinturão não bastasse, sinais hostis surgiram entre as rochas. Eram OVNIs saqueadores: naves controladas por uma antiga IA humana corrompida durante o colapso, agora obcecada em caçar os sobreviventes, saquear recursos e impedir a chegada a Echo-7.",
+            "Sem escolta suficiente para conter o cerco, um caça interceptador da vanguarda avançou à frente da frota. Sua missão é clara: destruir os asteroides, abater os OVNIs da IA corrompida e abrir caminho até Echo-7 antes que a última Arca seja destruída."
         ]
         for i, expected in enumerate(expected_texts):
             self.assertEqual(phase_1.slides[i].text, expected)

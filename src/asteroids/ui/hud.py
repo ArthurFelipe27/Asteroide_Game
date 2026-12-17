@@ -87,17 +87,35 @@ class UIManager:
         self.font_body = pygame.font.SysFont("consolas", 16)
         self.font_small = pygame.font.SysFont("consolas", 14)
 
+        # Estrelas em 3 camadas de profundidade para paralaxe sutil e cintilação retrô
+        # Formato: [x, y, radius, base_brightness, twinkle_phase, layer]
         self.stars = [
-            (
-                random.randint(0, SCREEN_WIDTH),
-                random.randint(0, WINDOW_HEIGHT),
-                random.choice([1, 1, 2]),
-                random.randint(110, 245)
-            )
-            for _ in range(125)
+            [
+                float(random.randint(0, SCREEN_WIDTH)),
+                float(random.randint(0, WINDOW_HEIGHT)),
+                1 if layer < 3 else 2,
+                random.randint(85, 145) if layer == 1 else (random.randint(145, 200) if layer == 2 else random.randint(200, 245)),
+                random.uniform(0.0, math.pi * 2.0),
+                layer
+            ]
+            for layer in ([1] * 60 + [2] * 45 + [3] * 25)
         ]
+        self._bg_time: float = 0.0
         self.notifications: List[Notification] = []
         self.notification_queue: Deque[Notification] = deque()
+
+        # Overlays pré-alocados (evita alocar superfícies SRCALPHA 1000x750 por frame)
+        self._pause_overlay = pygame.Surface((SCREEN_WIDTH, PLAYFIELD_HEIGHT), pygame.SRCALPHA)
+        self._pause_overlay.fill((6, 9, 18, 205))
+        self._game_over_overlay = pygame.Surface((SCREEN_WIDTH, PLAYFIELD_HEIGHT), pygame.SRCALPHA)
+        self._game_over_overlay.fill((12, 6, 14, 215))
+        self._delete_modal_overlay = pygame.Surface((SCREEN_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
+        self._delete_modal_overlay.fill((10, 5, 10, 215))
+        self._fragment_modal_overlay = pygame.Surface((SCREEN_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
+        self._fragment_modal_overlay.fill((6, 8, 16, 230))
+        self.last_fragment_max_scroll: int = 0
+        self.last_fragment_scrollbar_track: Optional[pygame.Rect] = None
+        self.last_fragment_scrollbar_thumb: Optional[pygame.Rect] = None
 
     def notify(self, text: str, color: tuple = COLOR_GREEN, duration: float = 2.8) -> None:
         for active_n in self.notifications:
@@ -121,12 +139,32 @@ class UIManager:
         ):
             self.notifications.append(self.notification_queue.popleft())
 
+    def update_background(
+        self,
+        dt: float,
+        ship_velocity: Optional[pygame.Vector2] = None
+    ) -> None:
+        """Atualiza paralaxe sutil em 3 camadas e fase de cintilação das estrelas."""
+        if dt <= 0.0:
+            return
+        self._bg_time += dt
+        vx = ship_velocity.x if ship_velocity is not None else 0.0
+        vy = ship_velocity.y if ship_velocity is not None else 18.0
+        for star in self.stars:
+            layer = star[5]
+            parallax = 0.035 * layer if ship_velocity is not None else 0.25 * layer
+            star[0] = (star[0] - vx * parallax * dt) % SCREEN_WIDTH
+            star[1] = (star[1] - vy * parallax * dt) % WINDOW_HEIGHT
+
     def draw_background(self, surface: pygame.Surface) -> None:
         surface.fill(COLOR_BG)
-        for x, y, radius, brightness in self.stars:
+        t = self._bg_time
+        for x, y, radius, base_brightness, phase, layer in self.stars:
+            twinkle = 1.0 + 0.16 * math.sin(t * (1.8 + layer * 0.7) + phase)
+            b = max(40, min(255, int(base_brightness * twinkle)))
             star_size = radius * 2
-            star_color = (brightness, brightness, min(255, brightness + 15))
-            pygame.draw.rect(surface, star_color, (x, y, star_size, star_size))
+            star_color = (b, b, min(255, b + 18))
+            pygame.draw.rect(surface, star_color, (int(x), int(y), star_size, star_size))
 
     def draw_notifications(self, surface: pygame.Surface, start_y: int = 116) -> None:
         for idx, notif in enumerate(self.notifications):
@@ -271,13 +309,14 @@ class UIManager:
     @staticmethod
     def get_ship_color_card_rects() -> List[pygame.Rect]:
         rects: List[pygame.Rect] = []
-        card_w = 164
+        count = max(1, len(SHIP_COLOR_OPTIONS))
+        card_w = 144 if count >= 6 else 164
         card_h = 280
-        gap = 16
-        total_w = len(SHIP_COLOR_OPTIONS) * card_w + (len(SHIP_COLOR_OPTIONS) - 1) * gap
+        gap = 12 if count >= 6 else 16
+        total_w = count * card_w + (count - 1) * gap
         start_x = (SCREEN_WIDTH - total_w) // 2
         y = 205
-        for idx in range(len(SHIP_COLOR_OPTIONS)):
+        for idx in range(count):
             rects.append(pygame.Rect(start_x + idx * (card_w + gap), y, card_w, card_h))
         return rects
 
@@ -400,6 +439,19 @@ class UIManager:
     def get_collection_back_button_rect() -> pygame.Rect:
         return pygame.Rect(SCREEN_WIDTH // 2 - 150, 726, 300, 44)
 
+    @staticmethod
+    def get_fragment_reader_rects() -> Tuple[pygame.Rect, pygame.Rect, pygame.Rect]:
+        """Retorna (modal, text_area, close_btn) do modal de leitura de fragmentos."""
+        modal = pygame.Rect(60, 75, SCREEN_WIDTH - 120, 700)
+        close_btn = pygame.Rect(SCREEN_WIDTH // 2 - 160, modal.bottom - 58, 320, 42)
+        text_area = pygame.Rect(
+            modal.x + 28,
+            modal.y + 114,
+            modal.width - 56,
+            close_btn.top - (modal.y + 128)
+        )
+        return modal, text_area, close_btn
+
     def draw_fragments_and_achievements_screen(
         self,
         surface: pygame.Surface,
@@ -408,7 +460,8 @@ class UIManager:
         cursor_index: int,
         achievements_list: List[Dict[str, Any]],
         fragments_list: List[Dict[str, Any]],
-        reading_fragment: Optional[Dict[str, Any]] = None
+        reading_fragment: Optional[Dict[str, Any]] = None,
+        fragment_scroll_y: int = 0
     ) -> None:
         title_surf = self.font_title.render("FRAGMENTOS & CONQUISTAS", True, COLOR_CYAN)
         surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 46)))
@@ -610,41 +663,97 @@ class UIManager:
         )
 
         if reading_fragment is not None:
-            overlay = pygame.Surface((SCREEN_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
-            overlay.fill((6, 8, 16, 230))
-            surface.blit(overlay, (0, 0))
+            surface.blit(self._fragment_modal_overlay, (0, 0))
 
-            modal = pygame.Rect(80, 140, SCREEN_WIDTH - 160, 520)
+            modal, text_area, close_btn = self.get_fragment_reader_rects()
             pygame.draw.rect(surface, (16, 22, 38), modal, border_radius=12)
             pygame.draw.rect(surface, COLOR_GOLD, modal, width=3, border_radius=12)
             self._draw_retro_corner_brackets(surface, modal, COLOR_CYAN, corner_len=16)
 
-            m_title = self.font_subtitle.render(reading_fragment["real_title"], True, COLOR_GOLD)
-            surface.blit(m_title, (modal.x + 28, modal.y + 24))
+            m_title = self._render_fitted_text(
+                reading_fragment["real_title"],
+                COLOR_GOLD,
+                max_width=modal.width - 56,
+                preferred_font=self.font_subtitle
+            )
+            surface.blit(m_title, (modal.x + 28, modal.y + 22))
 
-            m_meta = (
+            m_meta_line1 = (
                 f"{reading_fragment['phase_label']}  |  {reading_fragment['sector']}  |  "
-                f"{reading_fragment['category']}  |  Coletado em: {str(reading_fragment['collected_at'])[:16]}"
+                f"{reading_fragment['category']}"
             )
-            surface.blit(
-                self.font_small.render(m_meta, True, COLOR_CYAN),
-                (modal.x + 28, modal.y + 58)
+            m_meta1_surf = self._render_fitted_text(
+                m_meta_line1,
+                COLOR_CYAN,
+                max_width=modal.width - 56,
+                preferred_font=self.font_small
             )
+            surface.blit(m_meta1_surf, (modal.x + 28, modal.y + 54))
+
+            collected_str = f"Coletado em: {str(reading_fragment['collected_at'])[:16]}"
+            m_meta2_surf = self._render_fitted_text(
+                collected_str,
+                COLOR_GRAY,
+                max_width=modal.width - 56,
+                preferred_font=self.font_small
+            )
+            surface.blit(m_meta2_surf, (modal.x + 28, modal.y + 76))
 
             pygame.draw.line(
-                surface, COLOR_DARK_GRAY, (modal.x + 28, modal.y + 84), (modal.right - 28, modal.y + 84), 2
+                surface, COLOR_DARK_GRAY, (modal.x + 28, modal.y + 102), (modal.right - 28, modal.y + 102), 2
             )
 
-            lines = wrap_text_lines(
-                reading_fragment["narrative_text"], self.font_story, modal.width - 64
-            )
-            for l_idx, line in enumerate(lines):
-                surface.blit(
-                    self.font_story.render(line, True, COLOR_WHITE),
-                    (modal.x + 32, modal.y + 112 + l_idx * 30)
-                )
+            # Quebra em parágrafos (suporta '\n\n' ou texto corrido) com fonte maior para leitura confortável
+            raw_text = str(reading_fragment.get("narrative_text", ""))
+            paragraphs = [p.strip() for p in raw_text.split("\n\n") if p.strip()]
+            if not paragraphs:
+                paragraphs = [raw_text]
 
-            close_btn = pygame.Rect(SCREEN_WIDTH // 2 - 160, modal.bottom - 64, 320, 44)
+            line_height = 28
+            paragraph_gap = 10
+            wrap_width = text_area.width - 24
+
+            layout_lines: List[Tuple[int, str]] = []
+            y_cursor = 0
+            for p_idx, para in enumerate(paragraphs):
+                wrapped = wrap_text_lines(para.replace("\n", " "), self.font_story, wrap_width)
+                for line in wrapped:
+                    layout_lines.append((y_cursor, line))
+                    y_cursor += line_height
+                if p_idx < len(paragraphs) - 1:
+                    y_cursor += paragraph_gap
+
+            total_content_h = y_cursor
+            max_scroll = max(0, total_content_h - text_area.height)
+            self.last_fragment_max_scroll = max_scroll
+            scroll_offset = max(0, min(int(fragment_scroll_y), max_scroll))
+
+            prev_clip = surface.get_clip()
+            surface.set_clip(text_area)
+            for rel_y, line in layout_lines:
+                draw_y = text_area.y + rel_y - scroll_offset
+                if draw_y + line_height >= text_area.top and draw_y <= text_area.bottom:
+                    surface.blit(
+                        self.font_story.render(line, True, COLOR_WHITE),
+                        (text_area.x, draw_y)
+                    )
+            surface.set_clip(prev_clip)
+
+            if max_scroll > 0:
+                track_rect = pygame.Rect(text_area.right - 10, text_area.top, 8, text_area.height)
+                pygame.draw.rect(surface, (28, 38, 60), track_rect, border_radius=4)
+                pygame.draw.rect(surface, COLOR_DARK_GRAY, track_rect, width=1, border_radius=4)
+                thumb_h = max(36, int(text_area.height * (text_area.height / float(total_content_h))))
+                thumb_travel = max(1, text_area.height - thumb_h)
+                thumb_y = text_area.top + int((scroll_offset / float(max_scroll)) * thumb_travel)
+                thumb_rect = pygame.Rect(text_area.right - 10, thumb_y, 8, thumb_h)
+                pygame.draw.rect(surface, COLOR_CYAN, thumb_rect, border_radius=4)
+                self.last_fragment_scrollbar_track = track_rect
+                self.last_fragment_scrollbar_thumb = thumb_rect
+            else:
+                self.last_fragment_scrollbar_track = None
+                self.last_fragment_scrollbar_thumb = None
+
             self._draw_retro_button(
                 surface,
                 close_btn,
@@ -652,6 +761,10 @@ class UIManager:
                 is_selected=True,
                 variant="primary"
             )
+        else:
+            self.last_fragment_max_scroll = 0
+            self.last_fragment_scrollbar_track = None
+            self.last_fragment_scrollbar_thumb = None
 
         self.draw_notifications(surface, start_y=690)
 
@@ -1628,9 +1741,7 @@ class UIManager:
         surface.blit(h_surf, h_surf.get_rect(center=(SCREEN_WIDTH // 2, 756)))
 
         if confirm_delete_slot is not None:
-            overlay = pygame.Surface((SCREEN_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
-            overlay.fill((10, 5, 10, 215))
-            surface.blit(overlay, (0, 0))
+            surface.blit(self._delete_modal_overlay, (0, 0))
 
             modal = pygame.Rect(SCREEN_WIDTH // 2 - 280, WINDOW_HEIGHT // 2 - 115, 560, 230)
             pygame.draw.rect(surface, (30, 16, 24), modal, border_radius=10)
@@ -1642,27 +1753,19 @@ class UIManager:
             warn3 = "serão apagados definitivamente e não poderão ser recuperados."
             act = "Confirmar: S ou Enter   |   Cancelar: N ou Esc"
 
-            surface.blit(
-                self.font_subtitle.render(warn1, True, COLOR_RED),
-                self.font_subtitle.render(warn1, True, COLOR_RED).get_rect(center=(SCREEN_WIDTH // 2, modal.y + 45))
-            )
-            surface.blit(
-                self.font_body.render(warn2, True, COLOR_WHITE),
-                self.font_body.render(warn2, True, COLOR_WHITE).get_rect(center=(SCREEN_WIDTH // 2, modal.y + 95))
-            )
-            surface.blit(
-                self.font_body.render(warn3, True, COLOR_WHITE),
-                self.font_body.render(warn3, True, COLOR_WHITE).get_rect(center=(SCREEN_WIDTH // 2, modal.y + 122))
-            )
-            surface.blit(
-                self.font_hud.render(act, True, COLOR_YELLOW),
-                self.font_hud.render(act, True, COLOR_YELLOW).get_rect(center=(SCREEN_WIDTH // 2, modal.y + 178))
-            )
+            w1_surf = self.font_subtitle.render(warn1, True, COLOR_RED)
+            w2_surf = self.font_body.render(warn2, True, COLOR_WHITE)
+            w3_surf = self.font_body.render(warn3, True, COLOR_WHITE)
+            act_surf = self.font_hud.render(act, True, COLOR_YELLOW)
+            surface.blit(w1_surf, w1_surf.get_rect(center=(SCREEN_WIDTH // 2, modal.y + 45)))
+            surface.blit(w2_surf, w2_surf.get_rect(center=(SCREEN_WIDTH // 2, modal.y + 95)))
+            surface.blit(w3_surf, w3_surf.get_rect(center=(SCREEN_WIDTH // 2, modal.y + 122)))
+            surface.blit(act_surf, act_surf.get_rect(center=(SCREEN_WIDTH // 2, modal.y + 178)))
 
         self.draw_notifications(surface, start_y=660)
 
     def draw_create_save_screen(
-        self, surface: pygame.Surface, target_slot: int, typed_name: str
+        self, surface: pygame.Surface, target_slot: int, typed_name: str, selected_button_index: int = 0
     ) -> None:
         title_surf = self.font_title.render(f"CRIAR PERFIL — SAVE {target_slot}", True, COLOR_CYAN)
         surface.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, 180)))
@@ -1682,14 +1785,23 @@ class UIManager:
         surface.blit(name_surf, name_surf.get_rect(center=box.center))
 
         confirm_btn = pygame.Rect(SCREEN_WIDTH // 2 - 170, 415, 340, 48)
+        back_btn = pygame.Rect(SCREEN_WIDTH // 2 - 170, 478, 340, 44)
+
         self._draw_retro_button(
             surface,
             confirm_btn,
             "Confirmar e Criar Perfil",
-            is_selected=True,
+            is_selected=(selected_button_index == 0),
             variant="primary"
         )
-        self.draw_notifications(surface, start_y=520)
+        self._draw_retro_button(
+            surface,
+            back_btn,
+            "Voltar",
+            is_selected=(selected_button_index == 1),
+            variant="default"
+        )
+        self.draw_notifications(surface, start_y=540)
 
     @staticmethod
     def get_shop_back_button_rect() -> pygame.Rect:
@@ -1711,10 +1823,8 @@ class UIManager:
             f"SALDO: {profile['coins']} moedas   |   "
             f"VIDA EXTRA: {profile.get('extra_life', 0)}/1"
         )
-        surface.blit(
-            self.font_hud.render(prof_bar, True, COLOR_CYAN),
-            self.font_hud.render(prof_bar, True, COLOR_CYAN).get_rect(center=(SCREEN_WIDTH // 2, 86))
-        )
+        prof_surf = self.font_hud.render(prof_bar, True, COLOR_CYAN)
+        surface.blit(prof_surf, prof_surf.get_rect(center=(SCREEN_WIDTH // 2, 86)))
 
         max_visible = 5
         total_items = len(store_items)
@@ -1801,9 +1911,7 @@ class UIManager:
         surface: pygame.Surface,
         selected_index: int = 0
     ) -> None:
-        overlay = pygame.Surface((SCREEN_WIDTH, PLAYFIELD_HEIGHT), pygame.SRCALPHA)
-        overlay.fill((6, 9, 18, 205))
-        surface.blit(overlay, (0, 0))
+        surface.blit(self._pause_overlay, (0, 0))
 
         modal_rect = pygame.Rect(SCREEN_WIDTH // 2 - 280, 134, 560, 430)
         pygame.draw.rect(surface, (14, 20, 36), modal_rect, border_radius=12)
@@ -1864,9 +1972,7 @@ class UIManager:
         is_new_record: bool,
         selected_button_index: int = 0
     ) -> None:
-        overlay = pygame.Surface((SCREEN_WIDTH, PLAYFIELD_HEIGHT), pygame.SRCALPHA)
-        overlay.fill((12, 6, 14, 215))
-        surface.blit(overlay, (0, 0))
+        surface.blit(self._game_over_overlay, (0, 0))
 
         modal_rect = pygame.Rect(SCREEN_WIDTH // 2 - 310, 62, 620, 650)
         pygame.draw.rect(surface, (14, 18, 32), modal_rect, border_radius=14)

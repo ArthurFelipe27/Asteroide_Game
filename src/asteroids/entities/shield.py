@@ -30,6 +30,8 @@ class ShieldSystem:
         self.charges: int = SHIELD_BASE_MAX_CHARGES
         self.cooldown_remaining: float = 0.0
         self.impact_flash_timer: float = 0.0
+        self.post_impact_invulnerable_timer: float = 0.0
+        self.recharge_flash_timer: float = 0.0
         self.pulse_phase: float = 0.0
 
     def reset(self, max_charges: int = SHIELD_BASE_MAX_CHARGES) -> None:
@@ -42,12 +44,19 @@ class ShieldSystem:
         self.charges = self.max_charges
         self.cooldown_remaining = 0.0
         self.impact_flash_timer = 0.0
+        self.post_impact_invulnerable_timer = 0.0
+        self.recharge_flash_timer = 0.0
         self.pulse_phase = 0.0
 
     @property
     def is_ready(self) -> bool:
         """O escudo está pronto para absorver impacto sempre que houver ao menos 1 carga."""
         return self.charges > 0
+
+    @property
+    def is_post_impact_invulnerable(self) -> bool:
+        """Indica se a nave está na breve janela de i-frames após o escudo absorver um golpe."""
+        return self.post_impact_invulnerable_timer > 0.0
 
     @property
     def is_recharging(self) -> bool:
@@ -85,6 +94,7 @@ class ShieldSystem:
 
         self.charges -= 1
         self.impact_flash_timer = 0.45
+        self.post_impact_invulnerable_timer = 0.65
 
         if self.cooldown_remaining <= 0.0:
             self.cooldown_remaining = self.total_cooldown
@@ -101,11 +111,18 @@ class ShieldSystem:
 
         if self.impact_flash_timer > 0.0:
             self.impact_flash_timer = max(0.0, self.impact_flash_timer - dt)
+        if self.post_impact_invulnerable_timer > 0.0:
+            self.post_impact_invulnerable_timer = max(
+                0.0, self.post_impact_invulnerable_timer - dt
+            )
+        if self.recharge_flash_timer > 0.0:
+            self.recharge_flash_timer = max(0.0, self.recharge_flash_timer - dt)
 
         if self.charges < self.max_charges:
             self.cooldown_remaining = max(0.0, self.cooldown_remaining - dt)
             if self.cooldown_remaining <= 0.0:
                 self.charges += 1
+                self.recharge_flash_timer = 0.40
                 just_recharged = True
                 if self.charges < self.max_charges:
                     self.cooldown_remaining = self.total_cooldown
@@ -131,6 +148,23 @@ class ShieldSystem:
                 3
             )
             surface.blit(shield_surf, (center[0] - flash_radius - 2, center[1] - flash_radius - 2))
+
+        if self.recharge_flash_timer > 0.0:
+            rec_ratio = self.recharge_flash_timer / 0.40
+            rec_r = int(radius + (1.0 - rec_ratio) * 18)
+            rec_surf = pygame.Surface((rec_r * 2 + 4, rec_r * 2 + 4), pygame.SRCALPHA)
+            pygame.draw.circle(
+                rec_surf,
+                (COLOR_GREEN[0], COLOR_GREEN[1], COLOR_GREEN[2], int(210 * rec_ratio)),
+                (rec_r + 2, rec_r + 2),
+                rec_r,
+                2
+            )
+            surface.blit(rec_surf, (center[0] - rec_r - 2, center[1] - rec_r - 2))
+
+        if self.is_post_impact_invulnerable:
+            if int(self.post_impact_invulnerable_timer * 18.0) % 2 == 0:
+                pygame.draw.circle(surface, COLOR_WHITE, center, int(radius + 3), 1)
 
         if self.charges > 0:
             pulse = math.sin(self.pulse_phase) * 2.0

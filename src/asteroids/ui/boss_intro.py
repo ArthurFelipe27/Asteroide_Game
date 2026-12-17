@@ -41,10 +41,6 @@ class BossIntroSequence:
         boss.visual_scale = 0.35
         boss.combat_active = False
 
-        # Garante que asteroides já comecem a dissolver suavemente
-        for ast in asteroids_group:
-            ast.start_dissolve(duration=self.duration * 0.45)
-
     def update(
         self,
         dt: float,
@@ -71,8 +67,9 @@ class BossIntroSequence:
             self.phase = 2
             if not self.asteroids_dissolve_triggered:
                 self.asteroids_dissolve_triggered = True
+                dissolve_dur = max(0.35, self.duration * 0.24)
                 for ast in asteroids_group:
-                    ast.start_dissolve(duration=0.8)
+                    ast.start_dissolve(duration=dissolve_dur)
             self.screen_shake_offset = (random.randint(-2, 2), random.randint(-2, 2))
 
         elif progress < 0.88:

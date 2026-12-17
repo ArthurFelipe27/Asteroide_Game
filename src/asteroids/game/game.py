@@ -26,8 +26,10 @@ from asteroids.core.settings import (
     COIN_SPAWN_INTERVAL,
     COIN_SPAWN_CHANCE,
     BOSS_TRIGGER_DISTANCE,
+    BOSS_PROJECTILE_DAMAGE,
     BOSS_REWARD_POINTS,
     BOSS_REWARD_COINS,
+    UFO_COINS_REWARD,
     LOBBY_MUSIC_TITLE,
     LOBBY_MUSIC_AUTHOR,
     SHIP_COLOR_OPTIONS,
@@ -38,6 +40,7 @@ from asteroids.core.settings import (
     COLOR_WHITE,
     COLOR_RED,
     COLOR_CYAN,
+    COLOR_BLUE,
     COLOR_GREEN,
     COLOR_PURPLE
 )
@@ -81,31 +84,125 @@ from asteroids.entities.boss_debris import BossDebris
 
 
 class Particle:
-    """Partícula visual em bloco de pixel art para explosões, coleta e impactos."""
+    """Partícula visual em bloco de pixel art com encolhimento e decaimento por dt."""
 
-    def __init__(self, pos: pygame.Vector2, color: tuple, speed_max: float = 240.0) -> None:
+    def __init__(
+        self,
+        pos: pygame.Vector2,
+        color: tuple,
+        speed_max: float = 240.0,
+        radius_range: Tuple[int, int] = (2, 4),
+        lifetime_range: Tuple[float, float] = (0.32, 0.80),
+        velocity: Optional[pygame.Vector2] = None,
+        drag: float = 0.96
+    ) -> None:
         self.pos = pygame.Vector2(pos)
-        angle = random.uniform(0, 360)
-        speed = random.uniform(40.0, speed_max)
-        self.velocity = pygame.Vector2(1, 0).rotate(angle) * speed
-        self.lifetime = random.uniform(0.35, 0.85)
+        if velocity is not None:
+            self.velocity = pygame.Vector2(velocity)
+        else:
+            angle = random.uniform(0, 360)
+            speed = random.uniform(40.0, speed_max)
+            self.velocity = pygame.Vector2(1, 0).rotate(angle) * speed
+        self.lifetime = random.uniform(lifetime_range[0], lifetime_range[1])
         self.age = 0.0
         self.color = color
-        self.radius = random.randint(2, 4)
+        self.radius = random.randint(radius_range[0], radius_range[1])
+        self.drag = drag
 
     def update(self, dt: float) -> bool:
         self.age += dt
         self.pos += self.velocity * dt
-        self.velocity *= 0.96
+        self.velocity *= math.pow(self.drag, dt * 60.0)
         return self.age < self.lifetime
 
     def draw(self, surface: pygame.Surface) -> None:
-        size = self.radius * 2
+        life_left = max(0.0, 1.0 - (self.age / max(0.001, self.lifetime)))
+        curr_r = max(1, int(round(self.radius * (0.35 + 0.65 * life_left))))
+        shade = 0.45 + 0.55 * life_left
+        col = (
+            max(0, min(255, int(self.color[0] * shade))),
+            max(0, min(255, int(self.color[1] * shade))),
+            max(0, min(255, int(self.color[2] * shade)))
+        )
+        size = curr_r * 2
         pygame.draw.rect(
             surface,
-            self.color,
-            (round(self.pos.x) - self.radius, round(self.pos.y) - self.radius, size, size)
+            col,
+            (round(self.pos.x) - curr_r, round(self.pos.y) - curr_r, size, size)
         )
+
+
+class ShockwaveRing:
+    """Anel expansivo leve em estilo pixel art para impactos, explosões e coletas."""
+
+    def __init__(
+        self,
+        pos: pygame.Vector2,
+        max_radius: float,
+        color: tuple,
+        duration: float = 0.32,
+        width: int = 2
+    ) -> None:
+        self.pos = pygame.Vector2(pos)
+        self.max_radius = float(max_radius)
+        self.color = color
+        self.duration = max(0.08, float(duration))
+        self.width = max(1, int(width))
+        self.age = 0.0
+
+    def update(self, dt: float) -> bool:
+        self.age += dt
+        return self.age < self.duration
+
+    def draw(self, surface: pygame.Surface) -> None:
+        progress = min(1.0, self.age / self.duration)
+        # Curva ease-out para expansão rápida inicial e desaceleração suave
+        eased = 1.0 - (1.0 - progress) * (1.0 - progress)
+        radius = max(3, int(self.max_radius * eased))
+        fade = max(0.0, 1.0 - progress)
+        col = (
+            int(self.color[0] * fade),
+            int(self.color[1] * fade),
+            int(self.color[2] * fade)
+        )
+        pygame.draw.circle(
+            surface,
+            col,
+            (round(self.pos.x), round(self.pos.y)),
+            radius,
+            self.width
+        )
+
+
+class FloatingText:
+    """Texto retrô flutuante curto (+pontos, +moedas, status) pré-renderizado uma única vez."""
+
+    def __init__(
+        self,
+        pos: pygame.Vector2,
+        text: str,
+        color: tuple,
+        font: pygame.font.Font,
+        duration: float = 0.85
+    ) -> None:
+        self.pos = pygame.Vector2(pos)
+        self.duration = max(0.2, float(duration))
+        self.age = 0.0
+        self.surf = font.render(text, True, color)
+        self.shadow_surf = font.render(text, True, (8, 10, 18))
+
+    def update(self, dt: float) -> bool:
+        self.age += dt
+        self.pos.y -= 36.0 * dt
+        return self.age < self.duration
+
+    def draw(self, surface: pygame.Surface) -> None:
+        alpha = max(0, min(255, int(255 * (1.0 - (self.age / self.duration) ** 1.5))))
+        self.surf.set_alpha(alpha)
+        self.shadow_surf.set_alpha(alpha)
+        rect = self.surf.get_rect(center=(round(self.pos.x), round(self.pos.y)))
+        surface.blit(self.shadow_surf, rect.move(1, 1))
+        surface.blit(self.surf, rect)
 
 
 SoundEffects = AudioManager
@@ -189,6 +286,10 @@ class AsteroidsGame:
         self.collection_tab: int = 0
         self.collection_cursor_index: int = 0
         self.reading_fragment: Optional[Dict[str, Any]] = None
+        self.fragment_scroll_y: int = 0
+        self.fragment_scrollbar_dragging: bool = False
+        self._fragment_drag_start_y: int = 0
+        self._fragment_drag_start_scroll: int = 0
 
         # Controle de sessão de campanha vs retorno da loja
         self.in_campaign_session: bool = False
@@ -202,13 +303,19 @@ class AsteroidsGame:
         self.boss: Optional[AsteroidBoss] = None
         self.boss_intro = BossIntroSequence()
         self.victory_seq = VictorySequence()
-        self._destroyed_asteroid_ids: Set[int] = set()
-        self._destroyed_ufo_ids: Set[int] = set()
 
         self.high_score = 0
         self.last_committed_session_coins = 0
         self.top_scores_cache = []
         self.is_new_record = False
+
+        # Caches de consultas SQLite para telas de UI (evita I/O a 60 FPS no render())
+        self._slots_cache: Optional[List[Optional[Dict[str, Any]]]] = None
+        self._shop_items_cache: Optional[List[Dict[str, Any]]] = None
+        self._shop_cache_save_id: Optional[int] = None
+        self._collection_ach_cache: Optional[List[Dict[str, Any]]] = None
+        self._collection_frag_cache: Optional[List[Dict[str, Any]]] = None
+        self._collection_cache_save_id: Optional[int] = None
 
         initial_color = self._get_active_ship_color()
         self.player = Player(ship_color=initial_color)
@@ -226,6 +333,16 @@ class AsteroidsGame:
         self.coin_spawner = CoinSpawner(COIN_SPAWN_INTERVAL, COIN_SPAWN_CHANCE)
         self.fragment_spawner = LoreFragmentSpawner(interval=18.0, chance=0.75)
         self.particles: List[Particle] = []
+        self.shockwaves: List[ShockwaveRing] = []
+        self.floating_texts: List[FloatingText] = []
+        self._shake_timer: float = 0.0
+        self._shake_duration: float = 0.0
+        self._shake_intensity: float = 0.0
+        self._thruster_emit_timer: float = 0.0
+        self._transition_alpha: float = 0.0
+        self._last_rendered_state: str = self.state
+        self._fade_surface = pygame.Surface((SCREEN_WIDTH, WINDOW_HEIGHT))
+        self._fade_surface.fill((6, 8, 16))
         self.spawn_timer = 0.0
 
         if not self.save_manager.has_any_save():
@@ -243,6 +360,43 @@ class AsteroidsGame:
         if profile and profile.get("ship_color"):
             return str(profile["ship_color"])
         return DEFAULT_SHIP_COLOR_KEY
+
+    def _invalidate_ui_caches(self) -> None:
+        """Invalida caches de leitura SQLite usados no render() de SAVE_SLOTS, SHOP e COLLECTION."""
+        self._slots_cache = None
+        self._shop_items_cache = None
+        self._shop_cache_save_id = None
+        self._collection_ach_cache = None
+        self._collection_frag_cache = None
+        self._collection_cache_save_id = None
+
+    def _get_cached_slots(self) -> List[Optional[Dict[str, Any]]]:
+        if self._slots_cache is None:
+            self._slots_cache = self.save_manager.get_all_slots()
+        return self._slots_cache
+
+    def _get_cached_shop_items(self, save_id: int) -> List[Dict[str, Any]]:
+        if self._shop_items_cache is None or self._shop_cache_save_id != save_id:
+            self._shop_items_cache = self.shop_manager.get_store_items_for_save(save_id)
+            self._shop_cache_save_id = save_id
+        return self._shop_items_cache
+
+    def _get_cached_collection_views(
+        self, save_id: int
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        if (
+            self._collection_ach_cache is None
+            or self._collection_frag_cache is None
+            or self._collection_cache_save_id != save_id
+        ):
+            self._collection_ach_cache = self.achievement_system.get_achievements_view_for_save(
+                save_id
+            )
+            self._collection_frag_cache = self.achievement_system.get_fragments_view_for_save(
+                save_id
+            )
+            self._collection_cache_save_id = save_id
+        return self._collection_ach_cache, self._collection_frag_cache
 
     # =========================================================================
     # MENU PRINCIPAL DINÂMICO E GERENCIAMENTO DE SESSÃO
@@ -311,9 +465,12 @@ class AsteroidsGame:
         estatísticas em memória para o SQLite e retorna ao Menu Principal.
         """
         self.achievement_system.flush_pending_stats()
+        self._invalidate_ui_caches()
         self.in_campaign_session = False
         self.shop_opened_from_session = False
         self.reading_fragment = None
+        self.fragment_scroll_y = 0
+        self.fragment_scrollbar_dragging = False
         self.menu_pressed_index = None
         self.audio_dragging_row = None
         self.mouse_flight_active = False
@@ -400,6 +557,9 @@ class AsteroidsGame:
         self.collection_tab = 0
         self.collection_cursor_index = 0
         self.reading_fragment = None
+        self.fragment_scroll_y = 0
+        self.fragment_scrollbar_dragging = False
+        self._invalidate_ui_caches()
         self.state = "COLLECTION"
 
     def open_audio_settings_screen(self, origin_state: str = "MENU") -> None:
@@ -436,6 +596,7 @@ class AsteroidsGame:
 
     def open_shop_from_session(self) -> None:
         self.save_manager.refresh_active_profile()
+        self._invalidate_ui_caches()
         self.shop_opened_from_session = True
         self.previous_menu_state = "GAME_OVER"
         self.state = "SHOP"
@@ -512,8 +673,6 @@ class AsteroidsGame:
         self.boss_reward_claimed = False
         self.boss_fight_hull_damaged = False
         self.boss = None
-        self._destroyed_asteroid_ids.clear()
-        self._destroyed_ufo_ids.clear()
 
         self.scoring.reset()
         self.player.reset(
@@ -539,6 +698,11 @@ class AsteroidsGame:
         self.coin_spawner.reset()
         self.fragment_spawner.reset()
         self.particles.clear()
+        self.shockwaves.clear()
+        self.floating_texts.clear()
+        self._shake_timer = 0.0
+        self._shake_intensity = 0.0
+        self._thruster_emit_timer = 0.0
 
         self.high_score = int(profile["high_score"]) if profile else 0
         self.last_committed_session_coins = 0
@@ -578,6 +742,31 @@ class AsteroidsGame:
         for _ in range(actual_count):
             self.particles.append(Particle(pos, random.choice(colors), speed))
 
+    def _spawn_shockwave(
+        self,
+        pos: pygame.Vector2,
+        max_radius: float,
+        color: tuple,
+        duration: float = 0.30,
+        width: int = 2
+    ) -> None:
+        if len(self.shockwaves) < 18:
+            self.shockwaves.append(ShockwaveRing(pos, max_radius, color, duration, width))
+
+    def _spawn_floating_text(
+        self, pos: pygame.Vector2, text: str, color: tuple, duration: float = 0.85
+    ) -> None:
+        if len(self.floating_texts) < 16:
+            self.floating_texts.append(
+                FloatingText(pos, text, color, self.ui.font_small, duration)
+            )
+
+    def _trigger_screen_shake(self, intensity: float, duration: float = 0.18) -> None:
+        if intensity >= self._shake_intensity or self._shake_timer <= 0.0:
+            self._shake_intensity = float(intensity)
+            self._shake_duration = max(0.05, float(duration))
+            self._shake_timer = self._shake_duration
+
     def _refresh_ranking_cache(self) -> None:
         self.achievement_system.flush_pending_stats()
         if self.ranking_only_active_save and self.save_manager.has_active_save():
@@ -590,23 +779,36 @@ class AsteroidsGame:
         self, ast: Asteroid, by_player_weapon: bool = False
     ) -> bool:
         """
-        Processa a destruição de um asteroide sem realizar consultas bloqueantes
-        ao SQLite durante o combate (utiliza contadores em memória com flush diferido).
+        Processa a destruição segura de um asteroide e garante sua remoção imediata.
         """
-        ast_id = id(ast)
         if (
-            ast_id in self._destroyed_asteroid_ids
-            or getattr(ast, "is_destroyed", False)
+            getattr(ast, "is_destroyed", False)
             or getattr(ast, "dissolving", False)
         ):
             return False
 
-        self._destroyed_asteroid_ids.add(ast_id)
+        # Marca na própria instância (imune à reciclagem de id() pelo GC do Python)
         ast.is_destroyed = True
+        
+        # Garante que ele saia do grupo de sprites para sumir da tela e parar de colidir
         ast.kill()
-        self.scoring.register_asteroid_destruction(ast.category)
-        self._spawn_explosion(ast.pos, 14, [COLOR_ORANGE, COLOR_YELLOW, COLOR_WHITE])
 
+        pts = self.scoring.register_asteroid_destruction(ast.category)
+        if ast.category == "large":
+            self._spawn_explosion(ast.pos, 20, [COLOR_ORANGE, COLOR_YELLOW, COLOR_WHITE, (165, 170, 185)], 260.0)
+            self._spawn_shockwave(ast.pos, 58.0, COLOR_ORANGE, duration=0.34, width=2)
+            self._trigger_screen_shake(4.0, 0.16)
+        elif ast.category == "medium":
+            self._spawn_explosion(ast.pos, 14, [COLOR_ORANGE, COLOR_YELLOW, COLOR_WHITE], 220.0)
+            self._spawn_shockwave(ast.pos, 38.0, COLOR_YELLOW, duration=0.26, width=2)
+            self._trigger_screen_shake(2.2, 0.10)
+        else:
+            self._spawn_explosion(ast.pos, 9, [COLOR_YELLOW, COLOR_WHITE, (180, 185, 200)], 180.0)
+            self._spawn_shockwave(ast.pos, 22.0, COLOR_WHITE, duration=0.20, width=1)
+        if by_player_weapon:
+            self._spawn_floating_text(ast.pos, f"+{pts}", COLOR_YELLOW, duration=0.70)
+
+        # Gera os fragmentos menores (se houver divisão)
         for frag in ast.split():
             self.asteroids_group.add(frag)
 
@@ -639,18 +841,21 @@ class AsteroidsGame:
         Processa a destruição válida de um OVNI pirata pelo jogador utilizando
         cache em memória para evitar travamentos de I/O durante o combate.
         """
-        ufo_id = id(ufo)
-        if ufo_id in self._destroyed_ufo_ids:
+        if getattr(ufo, "is_destroyed", False):
             return False
 
-        self._destroyed_ufo_ids.add(ufo_id)
+        ufo.is_destroyed = True
         ufo.kill()
         pts = self.scoring.register_ufo_destruction()
         self.sfx.play_explosion()
         self._spawn_explosion(
-            ufo.pos, 20, [COLOR_PURPLE, COLOR_CYAN, COLOR_WHITE], 260.0
+            ufo.pos, 24, [COLOR_PURPLE, COLOR_CYAN, COLOR_WHITE], 280.0
         )
-        self.ui.notify(f"OVNI DESTRUÍDO! +{pts} pts | +5 moedas", COLOR_PURPLE, 2.0)
+        self._spawn_shockwave(ufo.pos, 64.0, COLOR_PURPLE, duration=0.38, width=3)
+        self._spawn_shockwave(ufo.pos, 42.0, COLOR_CYAN, duration=0.26, width=2)
+        self._spawn_floating_text(ufo.pos, f"+{pts} pts", COLOR_PURPLE, duration=0.95)
+        self._trigger_screen_shake(5.0, 0.20)
+        self.ui.notify(f"OVNI DESTRUÍDO! +{pts} pts | +{UFO_COINS_REWARD} moedas", COLOR_PURPLE, 2.0)
 
         if self.save_manager.has_active_save():
             save_id = int(self.save_manager.active_profile["id"])
@@ -681,6 +886,20 @@ class AsteroidsGame:
             self.achievement_system.on_primary_weapon_fired(projectiles)
             for p in projectiles:
                 self.projectiles_group.add(p)
+                if len(self.particles) < self.MAX_PARTICLES:
+                    spark_vel = p.velocity * 0.22 + pygame.Vector2(
+                        random.uniform(-45, 45), random.uniform(-45, 45)
+                    )
+                    self.particles.append(
+                        Particle(
+                            p.pos,
+                            COLOR_WHITE,
+                            radius_range=(1, 2),
+                            lifetime_range=(0.07, 0.14),
+                            velocity=spark_vel,
+                            drag=0.88
+                        )
+                    )
             self.sfx.play_laser()
             if self.player.weapon.consume_overheat_trigger():
                 self.sfx.play_overheat()
@@ -713,6 +932,7 @@ class AsteroidsGame:
         self._spawn_explosion(
             self.player.pos, 26, [COLOR_CYAN, COLOR_PURPLE, COLOR_WHITE], 340.0
         )
+        self._trigger_screen_shake(6.0, 0.24)
 
         destroyed_count = 0
         for hit_ast in outcome["hit_asteroids"]:
@@ -829,12 +1049,14 @@ class AsteroidsGame:
             self.open_phase_select_screen()
         elif action_key == "select_save":
             self.confirm_delete_slot = None
+            self._invalidate_ui_caches()
             self.state = "SAVE_SLOTS"
         elif action_key == "customize_ship":
             self.open_ship_customization_screen()
         elif action_key == "shop":
             if self.save_manager.has_active_save():
                 self.save_manager.refresh_active_profile()
+                self._invalidate_ui_caches()
                 self.shop_opened_from_session = False
                 self.previous_menu_state = "MENU"
                 self.state = "SHOP"
@@ -1008,8 +1230,15 @@ class AsteroidsGame:
             return
 
         if self.reading_fragment is not None:
-            if event.key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_BACKSPACE, pygame.K_SPACE):
+            if event.key in (pygame.K_UP, pygame.K_w):
+                self.fragment_scroll_y = max(0, self.fragment_scroll_y - 36)
+            elif event.key in (pygame.K_DOWN, pygame.K_s):
+                self.fragment_scroll_y = min(
+                    self.ui.last_fragment_max_scroll, self.fragment_scroll_y + 36
+                )
+            elif event.key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_BACKSPACE, pygame.K_SPACE):
                 self.reading_fragment = None
+                self.fragment_scroll_y = 0
             return
 
         save_id = int(self.save_manager.active_profile["id"])
@@ -1029,6 +1258,7 @@ class AsteroidsGame:
             selected_frag = frag_list[self.collection_cursor_index]
             if selected_frag["is_collected"]:
                 self.reading_fragment = selected_frag
+                self.fragment_scroll_y = 0
             else:
                 self.ui.notify(
                     "Fragmento ainda desconhecido! Continue explorando o Setor Órion.",
@@ -1044,11 +1274,59 @@ class AsteroidsGame:
 
         back_btn = self.ui.get_collection_back_button_rect()
         if self.reading_fragment is not None:
-            if event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3):
-                modal = pygame.Rect(80, 140, SCREEN_WIDTH - 160, 520)
-                close_btn = pygame.Rect(SCREEN_WIDTH // 2 - 160, modal.bottom - 64, 320, 44)
+            if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                self.fragment_scrollbar_dragging = False
+                return
+
+            if event.type == pygame.MOUSEMOTION:
+                if self.fragment_scrollbar_dragging:
+                    track = self.ui.last_fragment_scrollbar_track
+                    thumb = self.ui.last_fragment_scrollbar_thumb
+                    max_scroll = self.ui.last_fragment_max_scroll
+                    if track is not None and thumb is not None and max_scroll > 0:
+                        travel = max(1, track.height - thumb.height)
+                        delta_y = event.pos[1] - self._fragment_drag_start_y
+                        new_scroll = self._fragment_drag_start_scroll + int(
+                            round((delta_y / float(travel)) * max_scroll)
+                        )
+                        self.fragment_scroll_y = max(0, min(max_scroll, new_scroll))
+                return
+
+            if event.type == pygame.MOUSEWHEEL:
+                self.fragment_scroll_y = max(
+                    0,
+                    min(
+                        self.ui.last_fragment_max_scroll,
+                        self.fragment_scroll_y - event.y * 36
+                    )
+                )
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3):
+                track = self.ui.last_fragment_scrollbar_track
+                thumb = self.ui.last_fragment_scrollbar_thumb
+                max_scroll = self.ui.last_fragment_max_scroll
+                if event.button == 1 and track is not None and thumb is not None and max_scroll > 0:
+                    thumb_hit = thumb.inflate(10, 6)
+                    track_hit = track.inflate(10, 4)
+                    if thumb_hit.collidepoint(event.pos):
+                        self.fragment_scrollbar_dragging = True
+                        self._fragment_drag_start_y = event.pos[1]
+                        self._fragment_drag_start_scroll = self.fragment_scroll_y
+                        return
+                    if track_hit.collidepoint(event.pos):
+                        travel = max(1, track.height - thumb.height)
+                        rel_y = event.pos[1] - track.top - (thumb.height // 2)
+                        ratio = max(0.0, min(1.0, rel_y / float(travel)))
+                        self.fragment_scroll_y = int(round(ratio * max_scroll))
+                        self.fragment_scrollbar_dragging = True
+                        self._fragment_drag_start_y = event.pos[1]
+                        self._fragment_drag_start_scroll = self.fragment_scroll_y
+                        return
+
+                modal, _, close_btn = self.ui.get_fragment_reader_rects()
                 if close_btn.collidepoint(event.pos) or not modal.collidepoint(event.pos):
                     self.reading_fragment = None
+                    self.fragment_scroll_y = 0
+                    self.fragment_scrollbar_dragging = False
             return
 
         save_id = int(self.save_manager.active_profile["id"])
@@ -1100,6 +1378,7 @@ class AsteroidsGame:
                         selected_frag = frag_list[actual_idx]
                         if selected_frag["is_collected"]:
                             self.reading_fragment = selected_frag
+                            self.fragment_scroll_y = 0
                         else:
                             self.ui.notify(
                                 "Fragmento ainda desconhecido! Continue explorando o Setor Órion.",
@@ -1316,6 +1595,7 @@ class AsteroidsGame:
         if self.confirm_delete_slot is not None:
             if event.key in (pygame.K_s, pygame.K_RETURN):
                 ok, msg = self.save_manager.delete_slot(self.confirm_delete_slot, confirmed=True)
+                self._invalidate_ui_caches()
                 self.player.set_ship_color(self._get_active_ship_color())
                 self.ui.notify(msg, COLOR_GREEN if ok else COLOR_RED)
                 self.confirm_delete_slot = None
@@ -1413,9 +1693,11 @@ class AsteroidsGame:
                     return
 
     def _handle_create_save_events(self, event: pygame.event.Event) -> None:
-        if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
+        if event.key == pygame.K_ESCAPE:
             self.state = "SAVE_SLOTS" if self.save_manager.has_any_save() else "MENU"
-        elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+        elif event.key == pygame.K_BACKSPACE:
+            self.typed_profile_name = self.typed_profile_name[:-1]
+        elif event.key == pygame.K_RETURN:
             ok, msg = self.save_manager.create_save(
                 self.create_target_slot, self.typed_profile_name
             )
@@ -1431,6 +1713,7 @@ class AsteroidsGame:
     def _handle_create_save_mouse_events(self, event: pygame.event.Event) -> None:
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             confirm_btn = pygame.Rect(SCREEN_WIDTH // 2 - 170, 415, 340, 48)
+            back_btn = pygame.Rect(SCREEN_WIDTH // 2 - 170, 478, 340, 44)
             if confirm_btn.collidepoint(event.pos):
                 ok, msg = self.save_manager.create_save(
                     self.create_target_slot, self.typed_profile_name
@@ -1440,12 +1723,15 @@ class AsteroidsGame:
                     self.player.set_ship_color(self._get_active_ship_color())
                     self.achievement_system.reset_session_trackers()
                     self.return_to_lobby()
+            elif back_btn.collidepoint(event.pos):
+                self.state = "SAVE_SLOTS" if self.save_manager.has_any_save() else "MENU"
 
     def _buy_selected_shop_item(self, save_id: int, items: List[Dict[str, Any]]) -> None:
         chosen = items[self.shop_cursor_index]
         ok, msg = self.shop_manager.buy_upgrade(save_id, chosen["key"])
         self.save_manager.refresh_active_profile()
         if ok:
+            self._invalidate_ui_caches()
             self.sfx.play_powerup()
             self.ui.notify(msg, COLOR_GREEN)
             unlocked_achs = self.achievement_system.check_shop_achievements(save_id)
@@ -1766,6 +2052,20 @@ class AsteroidsGame:
         self.ui.update_notifications(dt)
         self.music_modal.update(dt)
 
+        if self._transition_alpha > 0.0:
+            self._transition_alpha = max(0.0, self._transition_alpha - dt * 1150.0)
+
+        if self._shake_timer > 0.0:
+            self._shake_timer = max(0.0, self._shake_timer - dt)
+
+        ship_vel = (
+            self.player.velocity
+            if self.state in self.ACTIVE_SIMULATION_STATES and self.player.alive_status
+            else None
+        )
+        if self.state != "PAUSED":
+            self.ui.update_background(dt, ship_velocity=ship_vel)
+
         if self.state == "STORY_INTRO":
             self.story_intro.update(dt)
             return
@@ -1775,6 +2075,8 @@ class AsteroidsGame:
             return
 
         self.particles = [p for p in self.particles if p.update(dt)]
+        self.shockwaves = [sw for sw in self.shockwaves if sw.update(dt)]
+        self.floating_texts = [ft for ft in self.floating_texts if ft.update(dt)]
         keys = pygame.key.get_pressed()
         mouse_buttons = pygame.mouse.get_pressed(3)
 
@@ -1809,6 +2111,29 @@ class AsteroidsGame:
                 mouse_target=self.mouse_target_pos,
                 mouse_control_active=self.mouse_flight_active
             )
+            if self.player.is_thrusting:
+                self._thruster_emit_timer += dt
+                if self._thruster_emit_timer >= 0.025 and len(self.particles) < self.MAX_PARTICLES:
+                    self._thruster_emit_timer = 0.0
+                    fwd = self.player.forward_vector
+                    right = fwd.rotate(90)
+                    for side in (-1, 1):
+                        nozzle = self.player.pos - fwd * 18 + right * (side * 6)
+                        exhaust_vel = (
+                            -fwd * random.uniform(75.0, 140.0)
+                            + self.player.velocity * 0.25
+                            + right * random.uniform(-18.0, 18.0)
+                        )
+                        self.particles.append(
+                            Particle(
+                                nozzle,
+                                random.choice([COLOR_ORANGE, COLOR_YELLOW]),
+                                radius_range=(1, 2),
+                                lifetime_range=(0.14, 0.28),
+                                velocity=exhaust_vel,
+                                drag=0.92
+                            )
+                        )
             if self.state in ("PLAYING", "VICTORY"):
                 prev_dist_coins = self.scoring.coin_tracker.distance_coins
                 self.scoring.update_from_movement(pixels_moved, dt)
@@ -1894,6 +2219,12 @@ class AsteroidsGame:
                 prev_phase = self.boss.phase
                 self.boss.update(dt, self.player.pos, self.boss_debris_group)
                 if self.boss.phase == 2 and prev_phase == 1:
+                    self._spawn_shockwave(self.boss.pos, 150.0, COLOR_RED, duration=0.55, width=4)
+                    self._spawn_explosion(
+                        self.boss.pos, 28, [COLOR_RED, COLOR_ORANGE, COLOR_YELLOW], 300.0
+                    )
+                    self._spawn_floating_text(self.boss.pos, "FASE 2!", COLOR_RED, duration=1.2)
+                    self._trigger_screen_shake(7.5, 0.35)
                     self.ui.notify(
                         "ALERTA: ASTEROID BOSS ENTROU NA FASE 2!", COLOR_RED, 3.0
                     )
@@ -1952,9 +2283,10 @@ class AsteroidsGame:
             return
 
         for coin_item in list(self.coins_group):
+            coin_r = self.player.radius + coin_item.radius
             if (
                 not coin_item.collected
-                and self.player.pos.distance_to(coin_item.pos) <= self.player.radius + coin_item.radius
+                and toroidal_distance_sq(self.player.pos, coin_item.pos) <= (coin_r * coin_r)
             ):
                 coin_item.collected = True
                 coin_item.kill()
@@ -1964,6 +2296,8 @@ class AsteroidsGame:
                     self._spawn_explosion(
                         coin_item.pos, 12, [COLOR_GOLD, COLOR_YELLOW, COLOR_WHITE], 150.0
                     )
+                    self._spawn_shockwave(coin_item.pos, 30.0, COLOR_GOLD, duration=0.25, width=2)
+                    self._spawn_floating_text(coin_item.pos, f"+{added}", COLOR_GOLD, duration=0.75)
                     self.ui.notify(f"+{added} moeda", COLOR_GOLD, 1.8)
                     if self.save_manager.has_active_save():
                         save_id = int(self.save_manager.active_profile["id"])
@@ -1979,9 +2313,10 @@ class AsteroidsGame:
                                 self._notify_unlocked_achievements(coin_achs)
 
         for frag_item in list(self.fragments_group):
+            frag_r = self.player.radius + frag_item.radius
             if (
                 not frag_item.collected
-                and self.player.pos.distance_to(frag_item.pos) <= self.player.radius + frag_item.radius
+                and toroidal_distance_sq(self.player.pos, frag_item.pos) <= (frag_r * frag_r)
             ):
                 frag_item.collected = True
                 frag_item.kill()
@@ -2005,10 +2340,9 @@ class AsteroidsGame:
         for p_item in list(self.powerups_group):
             if getattr(p_item, "collected", False):
                 continue
-            if self.player.pos.distance_to(p_item.pos) <= self.player.radius + p_item.radius:
-                p_item.kill()
+            p_r = self.player.radius + p_item.radius
+            if toroidal_distance_sq(self.player.pos, p_item.pos) <= (p_r * p_r):
                 self._apply_collected_powerup(p_item)
-                break
 
     def _apply_collected_powerup(self, item: PowerUp) -> bool:
         if item is None or getattr(item, "collected", False):
@@ -2020,6 +2354,9 @@ class AsteroidsGame:
         self.sfx.play_powerup()
         item_color = item.info.get("color", COLOR_CYAN) if hasattr(item, "info") else COLOR_CYAN
         self._spawn_explosion(item.pos, 18, [item_color, COLOR_WHITE], 160.0)
+        self._spawn_shockwave(item.pos, 46.0, item_color, duration=0.34, width=2)
+        sym = item.info.get("symbol", "UP") if hasattr(item, "info") else "UP"
+        self._spawn_floating_text(item.pos, f"POWER {sym}!", item_color, duration=0.95)
 
         p_type = getattr(item, "powerup_type", "")
 
@@ -2050,7 +2387,10 @@ class AsteroidsGame:
         return False
 
     def _handle_hostile_hit_on_player(self, reason_label: str) -> None:
-        if self.player.extra_life.is_invulnerable:
+        if (
+            self.player.extra_life.is_invulnerable
+            or self.player.shield.is_post_impact_invulnerable
+        ):
             return
 
         if self.player.shield.absorb_impact():
@@ -2058,6 +2398,8 @@ class AsteroidsGame:
             self._spawn_explosion(
                 self.player.pos, 22, [COLOR_CYAN, COLOR_WHITE, COLOR_YELLOW], 320.0
             )
+            self._spawn_shockwave(self.player.pos, 58.0, COLOR_CYAN, duration=0.32, width=3)
+            self._trigger_screen_shake(5.5, 0.22)
             rem = self.player.shield.charges
             self.ui.notify(
                 f"ESCUDO ABSORVEU {reason_label}! (Cargas restantes: {rem})",
@@ -2082,6 +2424,9 @@ class AsteroidsGame:
             self._spawn_explosion(
                 self.player.pos, 32, [COLOR_GREEN, COLOR_YELLOW, COLOR_WHITE], 340.0
             )
+            self._spawn_shockwave(self.player.pos, 82.0, COLOR_GREEN, duration=0.45, width=3)
+            self._spawn_floating_text(self.player.pos, "VIDA EXTRA!", COLOR_GREEN, duration=1.1)
+            self._trigger_screen_shake(6.5, 0.28)
             self.ui.notify("VIDA EXTRA UTILIZADA! (2s Invulnerável)", COLOR_GREEN, 3.0)
             return
 
@@ -2139,12 +2484,21 @@ class AsteroidsGame:
             if proj.has_hit:
                 continue
             p_pos = proj.pos
+            p_prev = proj.prev_pos
             p_rad = proj.radius
             for ufo in list(self.ufos_group):
+                if getattr(ufo, "is_destroyed", False):
+                    continue
                 col_r = p_rad + ufo.radius
-                dx = p_pos.x - ufo.pos.x
-                dy = p_pos.y - ufo.pos.y
-                if (dx * dx + dy * dy) <= (col_r * col_r):
+                hit = check_segment_circle_collision(p_prev, p_pos, ufo.pos, col_r)
+                if not hit and (
+                    p_pos.x < col_r
+                    or p_pos.x > SCREEN_WIDTH - col_r
+                    or p_pos.y < col_r
+                    or p_pos.y > SCREEN_HEIGHT - col_r
+                ):
+                    hit = toroidal_distance_sq(p_pos, ufo.pos) <= (col_r * col_r)
+                if hit:
                     proj.has_hit = True
                     proj.kill()
                     hit_achs = self.achievement_system.on_player_projectile_hit_target(
@@ -2162,16 +2516,16 @@ class AsteroidsGame:
                 if proj.has_hit:
                     continue
                 col_r = proj.radius + b_rad
-                dx = proj.pos.x - b_pos.x
-                dy = proj.pos.y - b_pos.y
-                if (dx * dx + dy * dy) <= (col_r * col_r):
+                if check_segment_circle_collision(proj.prev_pos, proj.pos, b_pos, col_r):
                     proj.has_hit = True
                     proj.kill()
                     hit_achs = self.achievement_system.on_player_projectile_hit_target(
                         save_id, proj
                     )
                     if self.boss.take_projectile_damage(proj):
-                        self.achievement_system.on_boss_damaged("projectile", 10)
+                        self.achievement_system.on_boss_damaged(
+                            "projectile", BOSS_PROJECTILE_DAMAGE
+                        )
                         self._spawn_explosion(
                             proj.pos, 8, [COLOR_ORANGE, COLOR_YELLOW, COLOR_WHITE], 170.0
                         )
@@ -2190,9 +2544,7 @@ class AsteroidsGame:
             if e_proj.has_hit:
                 continue
             col_r = pl_rad + e_proj.radius
-            dx = pl_pos.x - e_proj.pos.x
-            dy = pl_pos.y - e_proj.pos.y
-            if (dx * dx + dy * dy) <= (col_r * col_r):
+            if check_segment_circle_collision(e_proj.prev_pos, e_proj.pos, pl_pos, col_r):
                 e_proj.has_hit = True
                 e_proj.kill()
                 self._handle_hostile_hit_on_player("TIRO DE OVNI")
@@ -2204,9 +2556,7 @@ class AsteroidsGame:
             if debris.has_hit:
                 continue
             col_r = pl_rad + debris.radius
-            dx = pl_pos.x - debris.pos.x
-            dy = pl_pos.y - debris.pos.y
-            if (dx * dx + dy * dy) <= (col_r * col_r):
+            if check_segment_circle_collision(debris.prev_pos, debris.pos, pl_pos, col_r):
                 debris.has_hit = True
                 debris.kill()
                 self._handle_hostile_hit_on_player("DETRITO DO BOSS")
@@ -2218,12 +2568,12 @@ class AsteroidsGame:
             if ast.is_destroyed:
                 continue
             collision_dist = (pl_rad + ast.radius) * 0.85
-            dx = pl_pos.x - ast.pos.x
-            dy = pl_pos.y - ast.pos.y
-            if (dx * dx + dy * dy) <= (collision_dist * collision_dist):
+            if toroidal_distance_sq(pl_pos, ast.pos) <= (collision_dist * collision_dist):
                 ast.is_destroyed = True
                 ast.kill()
-                for frag in ast.split():
+                self._spawn_explosion(ast.pos, 14, [COLOR_ORANGE, COLOR_YELLOW, COLOR_WHITE])
+                self.sfx.play_explosion()
+                for frag in ast.split(avoid_pos=pl_pos):
                     self.asteroids_group.add(frag)
                 self._handle_hostile_hit_on_player("IMPACTO DE ASTEROIDE")
                 if not self.player.alive_status:
@@ -2231,13 +2581,14 @@ class AsteroidsGame:
                 break
 
         for ufo in list(self.ufos_group):
+            if getattr(ufo, "is_destroyed", False):
+                continue
             col_dist = (pl_rad + ufo.radius) * 0.85
-            dx = pl_pos.x - ufo.pos.x
-            dy = pl_pos.y - ufo.pos.y
-            if (dx * dx + dy * dy) <= (col_dist * col_dist):
+            if toroidal_distance_sq(pl_pos, ufo.pos) <= (col_dist * col_dist):
                 had_active_shield = (
                     self.player.shield.charges > 0
                     and not self.player.extra_life.is_invulnerable
+                    and not self.player.shield.is_post_impact_invulnerable
                 )
                 self._handle_hostile_hit_on_player("COLISÃO COM OVNI")
                 if had_active_shield and self.player.alive_status:
@@ -2247,7 +2598,11 @@ class AsteroidsGame:
                         player_survived=True
                     )
                 else:
+                    ufo.is_destroyed = True
                     ufo.kill()
+                    self._spawn_explosion(
+                        ufo.pos, 18, [COLOR_PURPLE, COLOR_CYAN, COLOR_WHITE], 240.0
+                    )
                 if not self.player.alive_status:
                     return
                 break
@@ -2257,9 +2612,11 @@ class AsteroidsGame:
                 push_dir = pl_pos - self.boss.pos
                 if push_dir.length_squared() == 0:
                     push_dir = pygame.Vector2(0, 1)
-                self.player.pos = self.boss.pos + push_dir.normalize() * (
-                    pl_rad + self.boss.radius + 28
-                )
+                push_unit = push_dir.normalize()
+                pushed_pos = self.boss.pos + push_unit * (pl_rad + self.boss.radius + 28)
+                self.player.pos.x = max(pl_rad, min(SCREEN_WIDTH - pl_rad, pushed_pos.x))
+                self.player.pos.y = max(pl_rad, min(PLAYFIELD_HEIGHT - pl_rad, pushed_pos.y))
+                self.player.velocity = push_unit * 220.0
                 self._handle_hostile_hit_on_player("COLISÃO COM O BOSS")
 
     def _trigger_game_over(self) -> None:
@@ -2336,16 +2693,10 @@ class AsteroidsGame:
 
         elif self.state == "COLLECTION":
             profile = self.save_manager.active_profile
-            ach_view = (
-                self.achievement_system.get_achievements_view_for_save(int(profile["id"]))
-                if profile
-                else []
-            )
-            frag_view = (
-                self.achievement_system.get_fragments_view_for_save(int(profile["id"]))
-                if profile
-                else []
-            )
+            if profile:
+                ach_view, frag_view = self._get_cached_collection_views(int(profile["id"]))
+            else:
+                ach_view, frag_view = [], []
             self.ui.draw_fragments_and_achievements_screen(
                 scene_surface,
                 profile,
@@ -2353,7 +2704,8 @@ class AsteroidsGame:
                 self.collection_cursor_index,
                 ach_view,
                 frag_view,
-                self.reading_fragment
+                self.reading_fragment,
+                fragment_scroll_y=self.fragment_scroll_y
             )
 
         elif self.state == "CREDITS":
@@ -2377,7 +2729,7 @@ class AsteroidsGame:
         elif self.state == "SAVE_SLOTS":
             self.ui.draw_save_slots_screen(
                 scene_surface,
-                self.save_manager.get_all_slots(),
+                self._get_cached_slots(),
                 self.slot_cursor_index,
                 self.save_manager.active_slot_number,
                 self.confirm_delete_slot
@@ -2393,7 +2745,7 @@ class AsteroidsGame:
         elif self.state == "SHOP":
             profile = self.save_manager.active_profile
             if profile:
-                items = self.shop_manager.get_store_items_for_save(int(profile["id"]))
+                items = self._get_cached_shop_items(int(profile["id"]))
                 self.ui.draw_shop_screen(
                     scene_surface,
                     profile,
@@ -2411,6 +2763,9 @@ class AsteroidsGame:
             self.powerups_group.draw(scene_surface)
             self.ufos_group.draw(scene_surface)
             self.enemy_projectiles_group.draw(scene_surface)
+            for e_proj in self.enemy_projectiles_group:
+                if len(e_proj.trail) >= 2:
+                    pygame.draw.lines(scene_surface, COLOR_PURPLE, False, e_proj.trail, 2)
 
             for debris in self.boss_debris_group:
                 for t_pos in debris.trail:
@@ -2422,16 +2777,35 @@ class AsteroidsGame:
             self.boss_debris_group.draw(scene_surface)
 
             if self.boss is not None and not self.boss.defeated:
+                if self.boss.is_charging_attack:
+                    charge_r = int(self.boss.radius + 10 + 4 * math.sin(pygame.time.get_ticks() * 0.03))
+                    pygame.draw.circle(
+                        scene_surface,
+                        COLOR_ORANGE if self.boss.phase == 1 else COLOR_RED,
+                        (round(self.boss.pos.x), round(self.boss.pos.y)),
+                        charge_r,
+                        2
+                    )
                 scene_surface.blit(self.boss.image, self.boss.rect)
 
+            trail_col = COLOR_CYAN if self.player.weapon.level >= WeaponSystem.LEVEL_DOUBLE else COLOR_BLUE
+            for proj in self.projectiles_group:
+                if len(proj.trail) >= 2:
+                    pygame.draw.lines(scene_surface, trail_col, False, proj.trail, 2)
             self.projectiles_group.draw(scene_surface)
 
             if self.player.alive_status:
                 scene_surface.blit(self.player.image, self.player.rect)
                 self.player.draw_shield(scene_surface)
 
+            for sw in self.shockwaves:
+                sw.draw(scene_surface)
+
             for p in self.particles:
                 p.draw(scene_surface)
+
+            for ft in self.floating_texts:
+                ft.draw(scene_surface)
 
             scene_surface.set_clip(None)
 
@@ -2515,11 +2889,27 @@ class AsteroidsGame:
         if self.state in self.LOBBY_GROUP_STATES and self.previous_menu_state != "PAUSED":
             self.ui.draw_music_credit_modal(scene_surface, self.music_modal)
 
-        shake_offset = (
+        if self.state != self._last_rendered_state:
+            major_states = ("MENU", "PHASE_SELECT", "STORY_INTRO", "PLAYING", "GAME_OVER")
+            if self.state in major_states or self._last_rendered_state in major_states:
+                self._transition_alpha = 185.0
+            self._last_rendered_state = self.state
+
+        if self._transition_alpha > 1.0:
+            self._fade_surface.set_alpha(int(self._transition_alpha))
+            scene_surface.blit(self._fade_surface, (0, 0))
+
+        shake_x, shake_y = (
             self.boss_intro.screen_shake_offset if self.state == "BOSS_INTRO" else (0, 0)
         )
+        if self._shake_timer > 0.0 and self.state in self.ACTIVE_SIMULATION_STATES:
+            ratio = self._shake_timer / max(0.001, self._shake_duration)
+            amp = max(1, int(round(self._shake_intensity * ratio)))
+            shake_x += random.randint(-amp, amp)
+            shake_y += random.randint(-amp, amp)
+
         self.screen.fill((0, 0, 0))
-        self.screen.blit(scene_surface, shake_offset)
+        self.screen.blit(scene_surface, (shake_x, shake_y))
         pygame.display.flip()
 
     def run(self) -> None:

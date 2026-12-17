@@ -49,6 +49,7 @@ class UFO(pygame.sprite.Sprite):
         self.speed = UFO_SPEED * (1.0 + min(0.35, difficulty_factor * 0.1))
         self.points_value = UFO_POINTS_REWARD
         self.coins_value = UFO_COINS_REWARD
+        self.is_destroyed: bool = False
 
         self.age = 0.0
         self.max_lifetime = UFO_MAX_LIFETIME
@@ -74,6 +75,8 @@ class UFO(pygame.sprite.Sprite):
 
         assets = AssetManager.get_instance()
         self.base_sprite = assets.get_sprite("ufo", target_diameter=54, keep_aspect=True)
+        self._tilt_cache: dict[float, pygame.Surface] = {}
+        self._last_snapped_tilt: Optional[float] = None
 
         self.image = pygame.Surface((64, 54), pygame.SRCALPHA)
         self._render_ufo()
@@ -108,6 +111,10 @@ class UFO(pygame.sprite.Sprite):
         player_pos: Optional[pygame.Vector2] = None,
         enemy_projectiles_group: Optional[pygame.sprite.Group] = None
     ) -> Optional[EnemyProjectile]:
+        if self.is_destroyed:
+            self.kill()
+            return None
+
         self.age += dt
         if self.age >= self.max_lifetime:
             self.kill()
@@ -153,11 +160,18 @@ class UFO(pygame.sprite.Sprite):
         return EnemyProjectile(origin_pos=self.pos, target_pos=target_pos)
 
     def _render_ufo(self) -> None:
-        """Renderiza o sprite em pixel art UFO.png com leve oscilação de voo."""
+        """Renderiza o sprite em pixel art UFO.png com leve oscilação de voo em cache."""
         if self.base_sprite is not None:
             tilt = math.sin(self.light_phase * 0.5) * 5.0
             snapped_tilt = round(tilt / 2.5) * 2.5
-            self.image = pygame.transform.rotate(self.base_sprite, snapped_tilt)
+            if snapped_tilt == self._last_snapped_tilt:
+                return
+            self._last_snapped_tilt = snapped_tilt
+            cached = self._tilt_cache.get(snapped_tilt)
+            if cached is None:
+                cached = pygame.transform.rotate(self.base_sprite, snapped_tilt)
+                self._tilt_cache[snapped_tilt] = cached
+            self.image = cached
             return
 
         # Fallback caso a imagem não seja encontrada

@@ -7,7 +7,7 @@ import pygame
 from asteroids.core.settings import (
     SCREEN_WIDTH, SCREEN_HEIGHT, ENEMY_PROJECTILE_SPEED,
     ENEMY_PROJECTILE_RADIUS, ENEMY_PROJECTILE_LIFETIME,
-    COLOR_RED, COLOR_ORANGE, COLOR_WHITE
+    COLOR_PURPLE, COLOR_WHITE
 )
 
 
@@ -26,10 +26,12 @@ class EnemyProjectile(pygame.sprite.Sprite):
         super().__init__()
         self.origin = "ufo"
         self.pos = pygame.Vector2(origin_pos)
+        self.prev_pos = pygame.Vector2(origin_pos)
         self.radius = ENEMY_PROJECTILE_RADIUS
         self.lifetime = ENEMY_PROJECTILE_LIFETIME
         self.age = 0.0
         self.has_hit = False
+        self.trail: list[tuple[float, float]] = []
 
         direction = target_pos - self.pos
         if direction.length_squared() > 0:
@@ -40,9 +42,9 @@ class EnemyProjectile(pygame.sprite.Sprite):
         size = self.radius * 4
         self.image = pygame.Surface((size, size), pygame.SRCALPHA)
         center = (size // 2, size // 2)
-        # Visual plasmático vermelho/laranja distinto do tiro amarelo do jogador
-        pygame.draw.circle(self.image, COLOR_RED, center, self.radius + 2)
-        pygame.draw.circle(self.image, COLOR_ORANGE, center, self.radius)
+        # Visual plasmático roxo distinto do tiro azul do jogador
+        pygame.draw.circle(self.image, COLOR_PURPLE, center, self.radius + 2)
+        pygame.draw.circle(self.image, (215, 130, 255), center, self.radius)
         pygame.draw.circle(self.image, COLOR_WHITE, center, max(1, self.radius - 3))
         self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
 
@@ -53,6 +55,12 @@ class EnemyProjectile(pygame.sprite.Sprite):
             self.kill()
             return
 
+        self.trail.append((self.pos.x, self.pos.y))
+        if len(self.trail) > 4:
+            self.trail.pop(0)
+
+        self.prev_pos.x = self.pos.x
+        self.prev_pos.y = self.pos.y
         self.pos += self.velocity * dt
         self.rect.center = (round(self.pos.x), round(self.pos.y))
 

@@ -69,6 +69,8 @@ class AsteroidBoss(pygame.sprite.Sprite):
         self.base_sprite = assets.get_sprite(
             "boss", target_diameter=self.base_diameter, keep_aspect=True
         )
+        self._rot_cache: dict[tuple[str, int], pygame.Surface] = {}
+        self._last_render_key: Optional[tuple[str, int, int]] = None
         self.flash_sprite = (
             AssetManager.create_color_flash_surface(self.base_sprite, (255, 235, 200), 155)
             if self.base_sprite is not None
@@ -99,6 +101,11 @@ class AsteroidBoss(pygame.sprite.Sprite):
     @property
     def health_ratio(self) -> float:
         return max(0.0, self.health / float(self.max_health))
+
+    @property
+    def is_charging_attack(self) -> bool:
+        """Indica que o Boss está prestes a lançar uma rajada de detritos (aviso visual)."""
+        return self.combat_active and not self.defeated and 0.0 < self.attack_timer <= 0.40
 
     def activate_combat(self) -> None:
         """Posiciona o Boss para o início efetivo da batalha."""
@@ -136,11 +143,25 @@ class AsteroidBoss(pygame.sprite.Sprite):
         if getattr(projectile_obj, "origin", "player") != "player":
             return False
 
-        proj_id = id(projectile_obj)
-        if proj_id in self.processed_projectile_ids:
+        if getattr(projectile_obj, "boss_damage_applied", False):
             return False
 
-        self.processed_projectile_ids.add(proj_id)
+        proj_uid = getattr(projectile_obj, "uid", None)
+        if proj_uid is not None:
+            if proj_uid in self.processed_projectile_ids:
+                return False
+            self.processed_projectile_ids.add(proj_uid)
+        else:
+            proj_id = id(projectile_obj)
+            if proj_id in self.processed_projectile_ids:
+                return False
+            self.processed_projectile_ids.add(proj_id)
+
+        try:
+            setattr(projectile_obj, "boss_damage_applied", True)
+        except AttributeError:
+            pass
+
         return self._apply_raw_damage(damage, flash_duration=0.12)
 
     def take_sonic_damage(
@@ -243,24 +264,40 @@ class AsteroidBoss(pygame.sprite.Sprite):
         return salvo
 
     def _render_boss(self) -> None:
-        """Renderiza o sprite em pixel art Asteroide_Boss.jpg com escala, rotação e fases."""
+        """Renderiza o sprite em pixel art Asteroide_Boss.jpg com escala, rotação em cache e fases."""
         scale = max(0.20, self.visual_scale)
 
         if self.base_sprite is not None:
             if self.damage_flash_timer > 0.0 and self.flash_sprite is not None:
+                variant = "flash"
                 source = self.flash_sprite
             elif self.phase == 2 and self.phase2_sprite is not None:
+                variant = "phase2"
                 source = self.phase2_sprite
             else:
+                variant = "base"
                 source = self.base_sprite
 
-            if abs(scale - 1.0) > 0.02:
-                sw = max(16, int(source.get_width() * scale))
-                sh = max(16, int(source.get_height() * scale))
-                source = pygame.transform.scale(source, (sw, sh))
+            snapped_angle = int(round(self.angle / 3.0) * 3) % 360
+            scale_bucket = int(round(scale * 50))
+            render_key = (variant, snapped_angle, scale_bucket)
+            if render_key == self._last_render_key:
+                return
+            self._last_render_key = render_key
 
-            snapped_angle = round(self.angle / 3.0) * 3.0
-            self.image = pygame.transform.rotate(source, -snapped_angle)
+            if abs(scale - 1.0) <= 0.02:
+                rot_key = (variant, snapped_angle)
+                cached = self._rot_cache.get(rot_key)
+                if cached is None:
+                    cached = pygame.transform.rotate(source, -snapped_angle)
+                    self._rot_cache[rot_key] = cached
+                self.image = cached
+                return
+
+            sw = max(16, int(source.get_width() * scale))
+            sh = max(16, int(source.get_height() * scale))
+            scaled_source = pygame.transform.scale(source, (sw, sh))
+            self.image = pygame.transform.rotate(scaled_source, -snapped_angle)
             return
 
         # Fallback poligonal caso o ficheiro não esteja presente

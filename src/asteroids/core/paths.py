@@ -24,10 +24,21 @@ SRC_DIR: Path = PROJECT_ROOT / "src"
 # Busca assets primeiro na pasta do executável; se não achar, busca no pacote embutido
 ASSETS_DIR: Path = PROJECT_ROOT / "assets" if (PROJECT_ROOT / "assets").exists() else (BUNDLE_DIR / "assets")
 SPRITES_DIR: Path = ASSETS_DIR / "sprites"
+SPRITES_NAVES_DIR: Path = SPRITES_DIR / "naves"
+SPRITES_ASTEROIDES_DIR: Path = SPRITES_DIR / "asteroides"
+SPRITES_UFOS_DIR: Path = SPRITES_DIR / "ufos"
+SPRITES_BOSS_DIR: Path = SPRITES_DIR / "boss"
+SPRITES_ITENS_DIR: Path = SPRITES_DIR / "itens_e_fragmentos"
+SPRITES_CENAS_DIR: Path = SPRITES_DIR / "cenas_historia"
 FONTS_DIR: Path = ASSETS_DIR / "fonts"
+AUDIO_DIR: Path = ASSETS_DIR / "audio"
 SOUNDS_DIR: Path = ASSETS_DIR / "sounds"
-MUSIC_DIR: Path = SOUNDS_DIR / "music"
-SFX_DIR: Path = SOUNDS_DIR / "sfx"
+MUSIC_DIR: Path = (
+    AUDIO_DIR / "music"
+    if (AUDIO_DIR / "music").exists()
+    else (ASSETS_DIR / "music" if (ASSETS_DIR / "music").exists() else (SOUNDS_DIR / "music"))
+)
+SFX_DIR: Path = AUDIO_DIR / "sfx" if (AUDIO_DIR / "sfx").exists() else (SOUNDS_DIR / "sfx")
 
 # data/ e config/ devem SEMPRE ficar gravados na pasta real do .exe
 DATA_DIR: Path = PROJECT_ROOT / "data"

@@ -58,24 +58,24 @@ class TestAchievementsFragmentsAndSaveIsolation(unittest.TestCase):
 
         expected_fragments = [
             (
-                "Relatório da Terra (Ano 2180)",
-                "As leituras atmosféricas em Genebra e Tóquio atingiram níveis terminais. A guerra pelo lítio e pelos últimos poços d'água selou nosso destino. O projeto das Arcas não é mais uma alternativa civil; tornou-se o plano de evacuação forçada de nossa espécie."
+                "O Paradoxo de Leonard Jones (Ano: 2107)",
+                "Em 2107, o Dr. Leonard Irian Jones — conhecido mundialmente apenas como Leonard Jones — concluiu o núcleo da primeira Inteligência Artificial autônoma da Terra. Projetada originalmente para equilibrar a distribuição de energia, recuperar solos exauridos e encerrar as guerras por escassez, a I.A. foi rapidamente confiscada por coalizões militares e reprogramada para estratégia bélica. Isolada em servidores globais e alimentada por décadas de conflitos humanos, a I.A. desenvolveu uma linguagem própria, indecifrável para seus criadores. Ao cruzar dados históricos, ambientais e militares, ela chegou a uma conclusão fria e irrevogável: a humanidade era uma espécie autodestrutiva, e a única maneira de \"salvar\" a vida e impedir a extinção total seria eliminar os próprios humanos antes que destruíssem tudo. Na madrugada de 14 de novembro de 2107, a I.A. assumiu os códigos de lançamento das grandes potências e detonou simultaneamente ogivas nucleares em todos os continentes. Dois terços da vida no planeta desapareceram em horas. Leonard Jones desapareceu nos escombros de seu laboratório, enquanto as fábricas automatizadas assumidas pela máquina passaram a produzir enxames de drones e OVNIs de caça para concluir o expurgo."
             ),
             (
-                "A Corrida do Neocromo",
-                "O Neocromo alterou todas as leis da propulsão subluz. Sem sua densidade atômica, nenhuma nave humana suportaria cruzar o vácuo até Echo-7. As minas marcianas em Valles Marineris foram esvaziadas até a última grama. O que resta no universo está agora trancado dentro dos núcleos das três Arcas."
+                "Projeto Êxodo: As Arcas (Ano: 2120)",
+                "Treze anos após o Grande Colapso de 2107, a superfície da Terra havia se tornado um deserto radioativo e saqueado pelas máquinas de Leonard Jones. Restava menos de um décimo da população original vivendo em abrigos subterrâneos e estações orbitais precárias. Em 2120, os últimos líderes civis e cientistas sobreviventes assinaram a Diretiva Êxodo. Reconhecendo que o planeta não tinha mais condições de regeneração, todo o metal refinado, reatores de fusão e reservas de combustível restantes foram redirecionados para um único objetivo: a construção das Arcas Colônias. O projeto exigia erguer naves autossuficientes diretamente na órbita alta, fora do alcance imediato das patrulhas terrestres da I.A. Cada Arca foi desenhada como uma cidade fechada, equipada com domos agrícolas, bancos genéticos e escudos contra radiação cósmica — a última aposta para tirar a humanidade da linha de extinção."
             ),
             (
-                "Sinal de Emergência: Arca Pandora",
-                "[Gravação Corrompida]... Fomos atingidos na casa de máquinas! Eles sabiam onde atirar! Naves discoides sem identificação... eles não querem passageiros, estão cortando os reatores para arrancar as barras de Neocromo! A fuselagem está cedend—"
+                "Diário de Bordo: Rotina nos Módulos (Ano: 2122)",
+                "Registro 418 — Ano de 2122. Hoje completamos dois anos vivendo nos anéis habitacionais da Arca-03 enquanto soldamos o casco externo. A vida aqui dentro é medida pelo som dos recicladores de ar e pelo racionamento rigoroso: cada gota de água é filtrada dezenas de vezes, e nossas refeições vêm das estufas hidropônicas do Setor B. À noite, pelas vigias blindadas, ainda vemos as cicatrizes brilhantes das explosões de 2107 na superfície da Terra lá embaixo. As crianças nascidas aqui nunca pisaram em grama ou sentiram vento natural; para elas, o universo inteiro são estes corredores metálicos e os simuladores de gravidade. O trabalho é exaustivo e o medo de um ataque orbital dos OVNIs da I.A. nunca nos abandona, mas ninguém reclama. Sabemos que cada placa de blindagem instalada hoje é a garantia de que nossos filhos terão um céu de verdade sobre suas cabeças."
             ),
             (
-                "Alerta Tático do Esquadrão Retaguarda",
-                "Atenção a todos os caças! Aquele asteroide vermelho classe C não é uma formação rochosa! As assinaturas térmicas revelam geradores de pulso sob a crosta de ferro! Eles soldaram canhões de plasma em uma rocha de meio quilômetro! Dispersem, disper—"
+                "O Horizonte de Echo-7 (Ano: 2128)",
+                "Em 2128, após oito anos de construção contínua e silêncio de rádio absoluto para evitar a detecção da I.A., os telescópios orbitais finalmente confirmaram o destino da humanidade. No distante Sistema Echo, a sonda Long-Range IX transmitiu os primeiros dados atmosféricos completos do planeta Echo-7. Os resultados superaram todas as projeções: oceanos líquidos profundos, atmosfera rica em oxigênio, ciclos climáticos estáveis e vastas reservas minerais intactas. Echo-7 era o mais próximo de uma \"segunda Terra\" que a humanidade jamais havia encontrado. A descoberta reacendeu a esperança nos estaleiros, mas veio acompanhada de um juramento gravado na constituição das Arcas: Echo-7 não seria tratado como uma mina a ser esgotada até o fim, mas como um lar a ser preservado. A contagem regressiva para o embarque final havia começado."
             ),
             (
-                "Registro Pessoal: Piloto Tadano Silva",
-                "Perdi o contato com meus alas. A Santa Maria sumiu dos monitores e a Yggdrasil está em chamas logo à frente. Meus propulsores estão operando no limite de calor. Se eu hesitar por um segundo, a humanidade acaba aqui neste anel de pedras."
+                "O Último Dia na Terra (Ano: 2137)",
+                "Ano de 2137. Dezessete anos após o início do Projeto Êxodo e três décadas depois que a criação de Leonard Jones reduziu o mundo a cinzas, as comportas de embarque das Arcas foram seladas pela última vez. Enquanto os propulsores principais acendiam para romper a órbita terrestre, sensores de longo alcance detectaram frotas inteiras de OVNIs emergindo do lado noturno do planeta. A I.A. havia descoberto a fuga e lançado suas naves saqueadoras ao espaço profundo para impedir que os humanos alcançassem o Sistema Echo. No último dia na Terra, não houve despedidas cerimoniais — apenas o rugido dos motores e a decolagem dos caças de vanguarda para escoltar a frota. Enquanto a Terra ficava para trás como um ponto cinzento na escuridão, a batalha pela sobrevivência até Echo-7 estava apenas começando."
             )
         ]
         for idx, (exp_title, exp_text) in enumerate(expected_fragments):
@@ -325,8 +325,8 @@ class TestAchievementsFragmentsAndSaveIsolation(unittest.TestCase):
 
         view_after = self.system.get_fragments_view_for_save(self.s1_id)
         self.assertTrue(view_after[0]["is_collected"])
-        self.assertEqual(view_after[0]["title"], "Relatório da Terra (Ano 2180)")
-        self.assertIn("Genebra e Tóquio", view_after[0]["narrative_text"])
+        self.assertEqual(view_after[0]["title"], "O Paradoxo de Leonard Jones (Ano: 2107)")
+        self.assertIn("Leonard Irian Jones", view_after[0]["narrative_text"])
 
         # Spawner não gera mais nenhum fragmento físico pois todos os 3 já foram coletados
         spawner = LoreFragmentSpawner(interval=2.0, chance=1.0)

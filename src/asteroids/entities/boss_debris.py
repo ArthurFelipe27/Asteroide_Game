@@ -5,7 +5,7 @@ Utiliza sprite em pixel art derivado da textura vulcânica do Boss.
 
 import math
 import random
-from typing import List
+from typing import List, Optional
 import pygame
 from asteroids.core.settings import (
     SCREEN_WIDTH,
@@ -34,6 +34,7 @@ class BossDebris(pygame.sprite.Sprite):
         super().__init__()
         self.origin = "boss_debris"
         self.pos = pygame.Vector2(origin_pos)
+        self.prev_pos = pygame.Vector2(origin_pos)
         self.radius = BOSS_DEBRIS_RADIUS
         self.has_hit = False
 
@@ -53,8 +54,11 @@ class BossDebris(pygame.sprite.Sprite):
         self.trail: List[pygame.Vector2] = []
 
         assets = AssetManager.get_instance()
+        self._assets = assets
+        self._sprite_diameter = self.radius * 2 + 2
+        self._last_snapped_angle: Optional[int] = None
         self.base_sprite = assets.get_sprite(
-            "boss", target_diameter=self.radius * 2 + 2, keep_aspect=True
+            "boss", target_diameter=self._sprite_diameter, keep_aspect=True
         )
         self.local_vertices = self._create_polygon()
 
@@ -74,7 +78,14 @@ class BossDebris(pygame.sprite.Sprite):
 
     def _render_debris(self) -> None:
         if self.base_sprite is not None:
-            snapped = round(self.angle / 6.0) * 6.0
+            snapped = int(round(self.angle / 6.0) * 6) % 360
+            if snapped == self._last_snapped_angle:
+                return
+            self._last_snapped_angle = snapped
+            cached = self._assets.get_rotated_sprite("boss", self._sprite_diameter, snapped)
+            if cached is not None:
+                self.image = cached
+                return
             self.image = pygame.transform.rotate(self.base_sprite, -snapped)
             return
 
@@ -90,6 +101,8 @@ class BossDebris(pygame.sprite.Sprite):
         if len(self.trail) > 5:
             self.trail.pop(0)
 
+        self.prev_pos.x = self.pos.x
+        self.prev_pos.y = self.pos.y
         self.pos += self.velocity * dt
         self.angle = (self.angle + self.rotation_speed * dt) % 360.0
 

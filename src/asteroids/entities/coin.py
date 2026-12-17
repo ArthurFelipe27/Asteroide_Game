@@ -7,8 +7,9 @@ Módulo do sistema de Moedas:
 
 import math
 import random
-from typing import Optional
+from typing import Optional, List, Tuple
 import pygame
+from asteroids.core.asset_manager import AssetManager
 from asteroids.core.settings import (
     SCREEN_WIDTH,
     SCREEN_HEIGHT,
@@ -27,9 +28,17 @@ from asteroids.core.settings import (
 
 
 class Coin(pygame.sprite.Sprite):
-    """Representa uma moeda dourada coletável no espaço."""
+    """Representa uma moeda dourada coletável no espaço com animação em 8 quadros."""
 
-    def __init__(self, position: pygame.Vector2, value: int = COIN_MAP_VALUE) -> None:
+    FRAME_KEYS: Tuple[str, ...] = tuple(f"item_coin_{i:02d}" for i in range(1, 9))
+    ANIMATION_FPS: float = 12.0
+
+    def __init__(
+        self,
+        position: pygame.Vector2,
+        value: int = COIN_MAP_VALUE,
+        animation_fps: float = ANIMATION_FPS
+    ) -> None:
         super().__init__()
         self.pos = pygame.Vector2(position)
         self.radius = COIN_ITEM_RADIUS
@@ -39,19 +48,55 @@ class Coin(pygame.sprite.Sprite):
         self.spin_phase = random.uniform(0.0, math.pi * 2)
         self.collected = False
 
-        size = self.radius * 3
+        self.animation_fps = max(1.0, float(animation_fps))
+        self.frame_duration = 1.0 / self.animation_fps
+        self.anim_timer: float = 0.0
+        self.current_frame_index: int = 0
+        self._last_rendered_frame: int = -1
+        self._last_alpha_bucket: int = -1
+
+        assets = AssetManager.get_instance()
+        target_diam = self.radius * 2 + 6
+        loaded_frames: List[pygame.Surface] = []
+        for key in self.FRAME_KEYS:
+            surf = assets.get_sprite(key, target_diameter=target_diam, keep_aspect=True)
+            if surf is not None:
+                loaded_frames.append(surf)
+        self.frames: List[pygame.Surface] = loaded_frames if len(loaded_frames) == 8 else []
+
+        size = self.radius * 3 + 4
         self.image = pygame.Surface((size, size), pygame.SRCALPHA)
         self.rect = self.image.get_rect(center=(round(self.pos.x), round(self.pos.y)))
-        self._render_coin()
+        self._render_coin(force=True)
 
-    def _render_coin(self) -> None:
-        """Desenha uma moeda dourada com efeito de rotação horizontal e brilho."""
-        self.image.fill((0, 0, 0, 0))
-        center = (self.image.get_width() // 2, self.image.get_height() // 2)
-
+    def _render_coin(self, force: bool = False) -> None:
+        """Desenha o quadro atual da moeda centralizado no canvas (fallback procedural se faltar asset)."""
         alpha_mult = 1.0
         if self.lifetime - self.age < 2.5:
             alpha_mult = max(0.25, (math.sin(self.age * 14.0) + 1.0) / 2.0)
+
+        if self.frames:
+            alpha_bucket = int(round(alpha_mult * 20))
+            if (
+                not force
+                and self.current_frame_index == self._last_rendered_frame
+                and alpha_bucket == self._last_alpha_bucket
+            ):
+                return
+            self._last_rendered_frame = self.current_frame_index
+            self._last_alpha_bucket = alpha_bucket
+
+            self.image.fill((0, 0, 0, 0))
+            center = (self.image.get_width() // 2, self.image.get_height() // 2)
+            frame = self.frames[self.current_frame_index]
+            if alpha_mult < 0.99:
+                frame = frame.copy()
+                frame.set_alpha(int(255 * alpha_mult))
+            self.image.blit(frame, frame.get_rect(center=center))
+            return
+
+        self.image.fill((0, 0, 0, 0))
+        center = (self.image.get_width() // 2, self.image.get_height() // 2)
 
         width_scale = max(0.35, abs(math.cos(self.spin_phase)))
         ellipse_w = max(6, int(self.radius * 2 * width_scale))
@@ -80,13 +125,20 @@ class Coin(pygame.sprite.Sprite):
             )
 
     def update(self, dt: float) -> None:
-        """Atualiza animação e remove a moeda caso o tempo de permanência expire."""
+        """Atualiza a animação em 8 quadros controlada por dt e remove a moeda ao expirar."""
         self.age += dt
         if self.age >= self.lifetime:
             self.kill()
             return
 
-        self.spin_phase = (self.spin_phase + dt * 5.0) % (math.pi * 2)
+        if self.frames:
+            self.anim_timer += dt
+            while self.anim_timer >= self.frame_duration:
+                self.anim_timer -= self.frame_duration
+                self.current_frame_index = (self.current_frame_index + 1) % len(self.frames)
+        else:
+            self.spin_phase = (self.spin_phase + dt * 5.0) % (math.pi * 2)
+
         self._render_coin()
         self.rect.center = (round(self.pos.x), round(self.pos.y))
 

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Optional, Dict, List
 import pygame
 
-from asteroids.core.paths import PROJECT_ROOT, MUSIC_DIR, SOUNDS_DIR
+from asteroids.core.paths import PROJECT_ROOT, ASSETS_DIR, MUSIC_DIR, SOUNDS_DIR
 from asteroids.core.audio_settings import AudioSettings
 from asteroids.core.settings import (
     LOBBY_MUSIC_FILENAME,
@@ -117,8 +117,17 @@ class AudioManager:
         if self.laser is not None:
             self.laser.set_volume(shot_vol)
 
-        # Categoria 3: Impactos e colisões de combate
-        for impact_snd in (self.explosion, self.shield_hit, self.sonic_wave, self.overheat):
+        # Categoria 3: Impactos, colisões e efeitos de combate/interface
+        for impact_snd in (
+            self.explosion,
+            self.shield_hit,
+            self.sonic_wave,
+            self.overheat,
+            self.powerup,
+            self.coin,
+            self.boss_alert,
+            self.extra_life,
+        ):
             if impact_snd is not None:
                 impact_snd.set_volume(impact_vol)
 
@@ -141,7 +150,16 @@ class AudioManager:
         new_lvl = self.settings.set_impact_volume(level)
         if self.enabled:
             impact_vol = self.settings.impact_float
-            for impact_snd in (self.explosion, self.shield_hit, self.sonic_wave, self.overheat):
+            for impact_snd in (
+                self.explosion,
+                self.shield_hit,
+                self.sonic_wave,
+                self.overheat,
+                self.powerup,
+                self.coin,
+                self.boss_alert,
+                self.extra_life,
+            ):
                 if impact_snd is not None:
                     impact_snd.set_volume(impact_vol)
         return new_lvl
@@ -157,7 +175,10 @@ class AudioManager:
         """
         candidates: List[Path] = [
             MUSIC_DIR / filename,
+            ASSETS_DIR / "audio" / "music" / filename,
+            ASSETS_DIR / "music" / filename,
             SOUNDS_DIR / filename,
+            PROJECT_ROOT / "assets" / "audio" / "music" / filename,
             PROJECT_ROOT / "assets" / "music" / filename,
             PROJECT_ROOT / filename
         ]
@@ -297,17 +318,21 @@ class AudioManager:
             self.ufo_laser.play()
 
     def play_powerup(self) -> None:
-        if self.enabled and self.powerup is not None:
+        if self.enabled and self.powerup is not None and self.settings.impact_volume > 0:
+            self.powerup.set_volume(self.settings.impact_float)
             self.powerup.play()
 
     def play_coin(self) -> None:
-        if self.enabled and self.coin is not None:
+        if self.enabled and self.coin is not None and self.settings.impact_volume > 0:
+            self.coin.set_volume(self.settings.impact_float)
             self.coin.play()
 
     def play_boss_alert(self) -> None:
-        if self.enabled and self.boss_alert is not None:
+        if self.enabled and self.boss_alert is not None and self.settings.impact_volume > 0:
+            self.boss_alert.set_volume(self.settings.impact_float)
             self.boss_alert.play()
 
     def play_extra_life(self) -> None:
-        if self.enabled and self.extra_life is not None:
+        if self.enabled and self.extra_life is not None and self.settings.impact_volume > 0:
+            self.extra_life.set_volume(self.settings.impact_float)
             self.extra_life.play()

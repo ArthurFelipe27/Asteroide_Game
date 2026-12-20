@@ -13,7 +13,9 @@ from asteroids.core.settings import (
     EXTRA_LIFE_MAX_UNITS,
     SONIC_POWER_KEY,
     COOLING_LVL1_KEY,
-    COOLING_LVL2_KEY
+    COOLING_LVL2_KEY,
+    SHIP_SKIN_USA_SHOP_KEY,
+    SHIP_SKIN_CHINA_SHOP_KEY
 )
 from asteroids.entities.weapon import WeaponSystem
 
@@ -28,7 +30,9 @@ class ShopManager:
         "extra_life",
         "sonic_power",
         "cooling_level_1",
-        "cooling_level_2"
+        "cooling_level_2",
+        SHIP_SKIN_USA_SHOP_KEY,
+        SHIP_SKIN_CHINA_SHOP_KEY
     ]
 
     def __init__(self, db: DatabaseManager) -> None:
@@ -119,11 +123,14 @@ class ShopManager:
                 max_quantity=max_qty
             )
 
-        return self.db.purchase_upgrade(
+        ok, msg = self.db.purchase_upgrade(
             save_id=save_id,
             upgrade_key=upgrade_key,
             price=price
         )
+        if ok and item.get("ship_color_key"):
+            self.db.unlock_ship_skin(save_id, str(item["ship_color_key"]))
+        return ok, msg
 
     @staticmethod
     def resolve_starting_loadout(

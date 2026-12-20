@@ -62,6 +62,30 @@ class AssetManager:
             SPRITES_NAVES_DIR / "ship_vanguard_yellow.png",
             ASSETS_DIR / "ship_vanguard_yellow.png",
         ],
+        "ship_ship_vanguard_japan.png": [
+            SPRITES_NAVES_DIR / "ship_vanguard_japan.png",
+            ASSETS_DIR / "ship_vanguard_japan.png",
+        ],
+        "ship_ship_vanguard_usa.png": [
+            SPRITES_NAVES_DIR / "ship_vanguard_usa.png",
+            ASSETS_DIR / "ship_vanguard_usa.png",
+        ],
+        "ship_ship_vanguard_china.png": [
+            SPRITES_NAVES_DIR / "ship_vanguard_china.png",
+            ASSETS_DIR / "ship_vanguard_china.png",
+        ],
+        "ship_ship_vanguard_russia.png": [
+            SPRITES_NAVES_DIR / "ship_vanguard_russia.png",
+            ASSETS_DIR / "ship_vanguard_russia.png",
+        ],
+        "ship_ship_vanguard_eu.png": [
+            SPRITES_NAVES_DIR / "ship_vanguard_eu.png",
+            ASSETS_DIR / "ship_vanguard_eu.png",
+        ],
+        "ship_ship_vanguard_brazil.png": [
+            SPRITES_NAVES_DIR / "ship_vanguard_brazil.png",
+            ASSETS_DIR / "ship_vanguard_brazil.png",
+        ],
         "asteroid_large": [
             SPRITES_ASTEROIDES_DIR / "asteroid_large_a.png",
             ASSETS_DIR / "asteroid_large_a.png",
@@ -98,6 +122,7 @@ class AssetManager:
         ],
         "item_fragment_purple": [SPRITES_ITENS_DIR / "item_fragment_purple.png", ASSETS_DIR / "item_fragment_purple.png"],
         "item_weapon_upgrade": [SPRITES_ITENS_DIR / "item_weapon_upgrade.png", ASSETS_DIR / "item_weapon_upgrade.png"],
+        "item_shield_boost": [SPRITES_ITENS_DIR / "item_shield_boost.png", ASSETS_DIR / "item_shield_boost.png"],
         "item_coin_01": [SPRITES_ITENS_DIR / "item_coin_01.png", ASSETS_DIR / "item_coin_01.png"],
         "item_coin_02": [SPRITES_ITENS_DIR / "item_coin_02.png", ASSETS_DIR / "item_coin_02.png"],
         "item_coin_03": [SPRITES_ITENS_DIR / "item_coin_03.png", ASSETS_DIR / "item_coin_03.png"],

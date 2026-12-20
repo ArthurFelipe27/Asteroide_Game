@@ -33,7 +33,11 @@ from asteroids.core.settings import (
     LOBBY_MUSIC_TITLE,
     LOBBY_MUSIC_AUTHOR,
     SHIP_COLOR_OPTIONS,
+    SHIP_COLOR_BY_KEY,
     DEFAULT_SHIP_COLOR_KEY,
+    SHOP_HOLD_BUY_DURATION,
+    SHIP_JAPAN_UNLOCK_SCORE,
+    SHIP_RUSSIA_UNLOCK_DISTANCE,
     COLOR_ORANGE,
     COLOR_YELLOW,
     COLOR_GOLD,
@@ -223,6 +227,8 @@ class AsteroidsGame:
 
     LOBBY_GROUP_STATES = (
         "MENU",
+        "PLAY_MENU",
+        "SETTINGS_MENU",
         "AUDIO_SETTINGS",
         "CONTROLS",
         "SAVE_SLOTS",
@@ -263,6 +269,11 @@ class AsteroidsGame:
         self.previous_menu_state = "MENU"
         self.menu_index = 0
         self.menu_pressed_index: Optional[int] = None
+        self.play_menu_index: int = 0
+        self.play_menu_pressed_index: Optional[int] = None
+        self.settings_menu_index: int = 0
+        self.settings_menu_pressed_index: Optional[int] = None
+        self.story_intro_button_index: int = 1
         self.phase_select_button_index = 0
         self.pause_cursor_index = 0
         self.game_over_cursor_index = 0
@@ -274,9 +285,23 @@ class AsteroidsGame:
         self.create_target_slot: int = 1
         self.typed_profile_name: str = "Piloto"
         self.shop_cursor_index: int = 0
+        self.shop_confirm_item: Optional[Dict[str, Any]] = None
+        self.shop_hold_progress: float = 0.0
+        self.shop_hold_duration: float = SHOP_HOLD_BUY_DURATION
+        self.shop_hold_mouse_active: bool = False
+        self.shop_hold_key_active: bool = False
+        self.shop_confirm_button_index: int = 1
+        self.shop_purchase_in_flight: bool = False
+        self._session_japan_checked: bool = False
+        self._session_russia_checked: bool = False
         self.ranking_only_active_save: bool = False
         self.high_scores_origin_state: str = "MENU"
         self.high_scores_back_hovered: bool = True
+        self.controls_origin_state: str = "MENU"
+        self.phase_select_origin_state: str = "MENU"
+        self.save_slots_origin_state: str = "MENU"
+        self.collection_origin_state: str = "MENU"
+        self.ship_customization_origin_state: str = "MENU"
 
         # Controle híbrido de voo pelo Mouse durante a partida
         self.mouse_flight_active: bool = False
@@ -404,30 +429,38 @@ class AsteroidsGame:
 
     def get_main_menu_items(self) -> List[Tuple[str, str]]:
         """
-        Constrói os botões do Menu Principal dinamicamente:
-        - 'Continuar Save' só aparece quando há um save ativo com progresso válido.
-        - 'Selecionar Missão' (action_key='play') acessa a seleção de missões da campanha.
+        Retorna as 5 opções oficiais da tela inicial do Menu Principal:
+        Jogar, Loja de Melhoria, Configurações, Créditos e Sair.
         """
-        profile = self.save_manager.active_profile
-        has_continue = bool(profile and profile.get("has_campaign_progress", False))
-
-        items: List[Tuple[str, str]] = []
-        if has_continue:
-            items.append(("continue_save", "Continuar Save"))
-
-        items.extend([
-            ("play", "Selecionar Missão"),
-            ("select_save", "Selecionar Save"),
-            ("customize_ship", "Personalizar Nave"),
-            ("shop", "Loja de Melhorias"),
-            ("collection", "Fragmentos & Conquistas"),
-            ("ranking", "Rankings"),
-            ("settings", "Configurações"),
-            ("controls", "Como Jogar / Controles"),
+        return [
+            ("play_menu", "Jogar"),
+            ("shop", "Loja de Melhoria"),
+            ("settings_menu", "Configurações"),
             ("credits", "Créditos"),
-            ("quit", "Sair do Jogo")
-        ])
-        return items
+            ("quit", "Sair")
+        ]
+
+    @staticmethod
+    def get_play_menu_items() -> List[Tuple[str, str]]:
+        """Retorna as opções do submenu 'Jogar'."""
+        return [
+            ("continue_game", "Continuar Jogo"),
+            ("select_save", "Selecionar Save"),
+            ("select_mission", "Selecionar Missão"),
+            ("controls", "Como Jogar"),
+            ("back", "Voltar")
+        ]
+
+    @staticmethod
+    def get_settings_menu_items() -> List[Tuple[str, str]]:
+        """Retorna as opções do submenu 'Configurações'."""
+        return [
+            ("ranking", "Rankings"),
+            ("collection", "Fragmentos e Conquistas"),
+            ("customize_ship", "Personalizar Nave"),
+            ("audio", "Áudio"),
+            ("back", "Voltar")
+        ]
 
     @property
     def MENU_OPTIONS(self) -> List[str]:
@@ -454,6 +487,36 @@ class AsteroidsGame:
         prefix = "RECOMPENSA NARRATIVA" if is_reward else "FRAGMENTO COLETADO"
         self.ui.notify(f"{prefix}: {frag_def.title}", COLOR_CYAN, 3.4)
 
+    def _notify_unlocked_ships(self, ship_keys: List[str]) -> None:
+        if not ship_keys:
+            return
+        for key in ship_keys:
+            opt = SHIP_COLOR_BY_KEY.get(key, {})
+            name = opt.get("name", key)
+            self.sfx.play_powerup()
+            self.ui.notify(f"NAVE ESPECIAL DESBLOQUEADA: {name}!", COLOR_GOLD, 3.5)
+
+    def _sync_and_notify_special_ships(
+        self,
+        extra_session_score: int = 0,
+        extra_session_distance: float = 0.0,
+        boss_defeated_now: bool = False
+    ) -> List[str]:
+        if not self.save_manager.has_active_save():
+            return []
+        save_id = int(self.save_manager.active_profile["id"])
+        newly = self.db.sync_special_ship_unlocks(
+            save_id=save_id,
+            extra_session_score=extra_session_score,
+            extra_session_distance=extra_session_distance,
+            boss_defeated_now=boss_defeated_now
+        )
+        if newly:
+            self.save_manager.refresh_active_profile()
+            self._invalidate_ui_caches()
+            self._notify_unlocked_ships(newly)
+        return newly
+
     def _activate_lobby_music_if_needed(self, force_restart: bool = False) -> None:
         started_new = self.audio_manager.ensure_lobby_music(force_restart=force_restart)
         if started_new:
@@ -471,7 +534,10 @@ class AsteroidsGame:
         self.reading_fragment = None
         self.fragment_scroll_y = 0
         self.fragment_scrollbar_dragging = False
+        self._close_shop_confirm_modal()
         self.menu_pressed_index = None
+        self.play_menu_pressed_index = None
+        self.settings_menu_pressed_index = None
         self.audio_dragging_row = None
         self.mouse_flight_active = False
         if self.save_manager.has_active_save():
@@ -491,13 +557,68 @@ class AsteroidsGame:
         self.state = "CREATE_SAVE"
         self._activate_lobby_music_if_needed()
 
-    def open_ship_customization_screen(self) -> None:
-        """Abre a tela de seleção de cor da nave para o save ativo."""
+    def open_play_menu(self) -> None:
+        """Abre o submenu 'Jogar' mantendo a trilha sonora do lobby."""
+        self.play_menu_index = 0
+        self.play_menu_pressed_index = None
+        if self.save_manager.has_active_save():
+            self.save_manager.refresh_active_profile()
+        self.state = "PLAY_MENU"
+        self._activate_lobby_music_if_needed()
+
+    def open_settings_menu(self) -> None:
+        """Abre o submenu 'Configurações' mantendo a trilha sonora do lobby."""
+        self.settings_menu_index = 0
+        self.settings_menu_pressed_index = None
+        if self.save_manager.has_active_save():
+            self.save_manager.refresh_active_profile()
+        self.state = "SETTINGS_MENU"
+        self._activate_lobby_music_if_needed()
+
+    def continue_active_game(self) -> None:
+        """
+        Ação 'Continuar Jogo' do submenu Jogar:
+        - Sem save ativo: redireciona para criação/seleção de save.
+        - Com save ativo que já possui progresso de campanha: inicia partida diretamente.
+        - Com save novo (sem progresso de campanha): abre a seleção/introdução da missão.
+        """
         if not self.save_manager.has_active_save():
-            self.ui.notify("Selecione ou crie um save para personalizar a nave!", COLOR_YELLOW)
-            self.state = "SAVE_SLOTS"
+            empty_slot = self.save_manager.get_first_empty_slot_number()
+            if empty_slot is not None:
+                self.ui.notify("Crie um perfil antes de jogar!", COLOR_YELLOW)
+                self._open_create_save_screen(empty_slot)
+            else:
+                self.open_save_slots_screen(origin_state="PLAY_MENU")
             return
 
+        profile = self.save_manager.refresh_active_profile()
+        if profile and profile.get("has_campaign_progress", False):
+            self.start_new_game()
+        else:
+            self.open_phase_select_screen(origin_state="PLAY_MENU")
+
+    def open_save_slots_screen(self, origin_state: str = "MENU") -> None:
+        self.save_slots_origin_state = origin_state
+        self.confirm_delete_slot = None
+        self._invalidate_ui_caches()
+        self.state = "SAVE_SLOTS"
+
+    def close_save_slots_screen(self) -> None:
+        if self.save_slots_origin_state == "PLAY_MENU":
+            self.open_play_menu()
+        else:
+            self.return_to_lobby()
+
+    def open_ship_customization_screen(self, origin_state: str = "MENU") -> None:
+        """Abre a tela de seleção de cor da nave para o save ativo."""
+        self.ship_customization_origin_state = origin_state
+        if not self.save_manager.has_active_save():
+            self.ui.notify("Selecione ou crie um save para personalizar a nave!", COLOR_YELLOW)
+            self.open_save_slots_screen(origin_state=origin_state)
+            return
+
+        save_id = int(self.save_manager.active_profile["id"])
+        self.db.sync_special_ship_unlocks(save_id)
         self.save_manager.refresh_active_profile()
         current_key = self._get_active_ship_color()
         self.ship_color_cursor_index = 0
@@ -508,13 +629,20 @@ class AsteroidsGame:
         self.state = "SHIP_CUSTOMIZATION"
 
     def close_ship_customization_screen(self) -> None:
-        self.state = "MENU"
+        if self.ship_customization_origin_state == "SETTINGS_MENU":
+            self.open_settings_menu()
+        else:
+            self.state = "MENU"
 
-    def open_controls_screen(self) -> None:
+    def open_controls_screen(self, origin_state: str = "MENU") -> None:
+        self.controls_origin_state = origin_state
         self.state = "CONTROLS"
 
     def close_controls_screen(self) -> None:
-        self.state = "MENU"
+        if self.controls_origin_state == "PLAY_MENU":
+            self.open_play_menu()
+        else:
+            self.state = "MENU"
 
     def open_credits_screen(self) -> None:
         self.state = "CREDITS"
@@ -523,29 +651,32 @@ class AsteroidsGame:
         self.state = "MENU"
 
     def open_high_scores_screen(self, origin_state: str = "MENU") -> None:
-        """Abre a seção de Rankings preservando a tela de origem ('MENU' ou 'GAME_OVER')."""
+        """Abre a seção de Rankings preservando a tela de origem ('MENU', 'SETTINGS_MENU' ou 'GAME_OVER')."""
         self.high_scores_origin_state = origin_state
         self.high_scores_back_hovered = True
         self._refresh_ranking_cache()
         self.state = "HIGH_SCORES"
-        if origin_state == "MENU":
+        if origin_state in ("MENU", "SETTINGS_MENU"):
             self._activate_lobby_music_if_needed()
 
     def close_high_scores_screen(self) -> None:
         """Retorna com segurança à tela anterior que abriu o Ranking."""
         if self.high_scores_origin_state == "GAME_OVER":
             self.state = "GAME_OVER"
+        elif self.high_scores_origin_state == "SETTINGS_MENU":
+            self.open_settings_menu()
         else:
             self.return_to_lobby()
 
-    def open_collection_screen(self) -> None:
+    def open_collection_screen(self, origin_state: str = "MENU") -> None:
         """Abre a seção 'Fragmentos & Conquistas' associada ao save ativo."""
+        self.collection_origin_state = origin_state
         if not self.save_manager.has_active_save():
             self.ui.notify(
                 "Selecione ou crie um save antes de consultar Fragmentos & Conquistas!",
                 COLOR_YELLOW
             )
-            self.state = "SAVE_SLOTS"
+            self.open_save_slots_screen(origin_state=origin_state)
             return
 
         self.achievement_system.flush_pending_stats()
@@ -561,6 +692,15 @@ class AsteroidsGame:
         self.fragment_scrollbar_dragging = False
         self._invalidate_ui_caches()
         self.state = "COLLECTION"
+
+    def close_collection_screen(self) -> None:
+        self.reading_fragment = None
+        self.fragment_scroll_y = 0
+        self.fragment_scrollbar_dragging = False
+        if self.collection_origin_state == "SETTINGS_MENU":
+            self.open_settings_menu()
+        else:
+            self.return_to_lobby()
 
     def open_audio_settings_screen(self, origin_state: str = "MENU") -> None:
         self.previous_menu_state = origin_state
@@ -605,19 +745,26 @@ class AsteroidsGame:
         self.shop_opened_from_session = False
         self.start_new_game()
 
-    def open_phase_select_screen(self) -> None:
+    def open_phase_select_screen(self, origin_state: str = "MENU") -> None:
+        self.phase_select_origin_state = origin_state
         if not self.save_manager.has_active_save():
             empty_slot = self.save_manager.get_first_empty_slot_number()
             if empty_slot is not None:
                 self.ui.notify("Crie um perfil antes de selecionar uma fase!", COLOR_YELLOW)
                 self._open_create_save_screen(empty_slot)
             else:
-                self.state = "SAVE_SLOTS"
+                self.open_save_slots_screen(origin_state=origin_state)
             return
 
         self.save_manager.refresh_active_profile()
         self.phase_select_button_index = 0
         self.state = "PHASE_SELECT"
+
+    def close_phase_select_screen(self) -> None:
+        if self.phase_select_origin_state == "PLAY_MENU":
+            self.open_play_menu()
+        else:
+            self.return_to_lobby()
 
     def select_phase_and_start_intro(
         self, phase: Optional[CampaignPhase] = None
@@ -635,8 +782,15 @@ class AsteroidsGame:
         self.music_modal.clear()
         self.audio_manager.stop_music()
         self.story_intro.start(target_phase)
+        self.story_intro_button_index = 1
         self.state = "STORY_INTRO"
         return True
+
+    def cancel_story_intro_to_menu(self) -> None:
+        """Encerra a tela de slides com segurança e retorna ao Menu Principal."""
+        self.story_intro.cancel()
+        self.story_intro_button_index = 1
+        self.return_to_lobby()
 
     def start_new_game(self) -> None:
         """
@@ -673,6 +827,8 @@ class AsteroidsGame:
         self.boss_reward_claimed = False
         self.boss_fight_hull_damaged = False
         self.boss = None
+        self._session_japan_checked = False
+        self._session_russia_checked = False
 
         self.scoring.reset()
         self.player.reset(
@@ -979,6 +1135,10 @@ class AsteroidsGame:
             ):
                 if self.state == "MENU":
                     self._handle_menu_mouse_events(event)
+                elif self.state == "PLAY_MENU":
+                    self._handle_play_menu_mouse_events(event)
+                elif self.state == "SETTINGS_MENU":
+                    self._handle_settings_menu_mouse_events(event)
                 elif self.state in self.ACTIVE_SIMULATION_STATES:
                     self._handle_active_gameplay_mouse_events(event)
                 elif self.state == "PAUSED":
@@ -1009,11 +1169,21 @@ class AsteroidsGame:
                     self._handle_credits_mouse_events(event)
                 continue
 
+            if event.type == pygame.KEYUP:
+                if self.state == "SHOP" and self.shop_confirm_item is not None:
+                    if event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                        self.shop_hold_key_active = False
+                continue
+
             if event.type != pygame.KEYDOWN:
                 continue
 
             if self.state == "MENU":
                 self._handle_menu_events(event)
+            elif self.state == "PLAY_MENU":
+                self._handle_play_menu_events(event)
+            elif self.state == "SETTINGS_MENU":
+                self._handle_settings_menu_events(event)
             elif self.state == "SHIP_CUSTOMIZATION":
                 self._handle_ship_customization_events(event)
             elif self.state == "AUDIO_SETTINGS":
@@ -1045,14 +1215,8 @@ class AsteroidsGame:
 
     def _execute_main_menu_action(self, action_key: str) -> None:
         """Executa a transição de estado correspondente ao botão acionado no Menu Principal."""
-        if action_key in ("play", "continue_save"):
-            self.open_phase_select_screen()
-        elif action_key == "select_save":
-            self.confirm_delete_slot = None
-            self._invalidate_ui_caches()
-            self.state = "SAVE_SLOTS"
-        elif action_key == "customize_ship":
-            self.open_ship_customization_screen()
+        if action_key == "play_menu":
+            self.open_play_menu()
         elif action_key == "shop":
             if self.save_manager.has_active_save():
                 self.save_manager.refresh_active_profile()
@@ -1062,19 +1226,39 @@ class AsteroidsGame:
                 self.state = "SHOP"
             else:
                 self.ui.notify("Selecione ou crie um save para acessar a loja!", COLOR_YELLOW)
-                self.state = "SAVE_SLOTS"
-        elif action_key == "collection":
-            self.open_collection_screen()
-        elif action_key == "settings":
-            self.open_audio_settings_screen("MENU")
-        elif action_key == "controls":
-            self.open_controls_screen()
-        elif action_key == "ranking":
-            self.open_high_scores_screen("MENU")
+                self.open_save_slots_screen(origin_state="MENU")
+        elif action_key == "settings_menu":
+            self.open_settings_menu()
         elif action_key == "credits":
             self.open_credits_screen()
         elif action_key == "quit":
             self.quit_game()
+
+    def _execute_play_menu_action(self, action_key: str) -> None:
+        """Executa a ação selecionada no submenu 'Jogar'."""
+        if action_key == "continue_game":
+            self.continue_active_game()
+        elif action_key == "select_save":
+            self.open_save_slots_screen(origin_state="PLAY_MENU")
+        elif action_key == "select_mission":
+            self.open_phase_select_screen(origin_state="PLAY_MENU")
+        elif action_key == "controls":
+            self.open_controls_screen(origin_state="PLAY_MENU")
+        elif action_key == "back":
+            self.return_to_lobby()
+
+    def _execute_settings_menu_action(self, action_key: str) -> None:
+        """Executa a ação selecionada no submenu 'Configurações'."""
+        if action_key == "ranking":
+            self.open_high_scores_screen(origin_state="SETTINGS_MENU")
+        elif action_key == "collection":
+            self.open_collection_screen(origin_state="SETTINGS_MENU")
+        elif action_key == "customize_ship":
+            self.open_ship_customization_screen(origin_state="SETTINGS_MENU")
+        elif action_key == "audio":
+            self.open_audio_settings_screen(origin_state="SETTINGS_MENU")
+        elif action_key == "back":
+            self.return_to_lobby()
 
     @staticmethod
     def _navigate_two_column_grid(current_index: int, total_items: int, direction: str) -> int:
@@ -1135,28 +1319,100 @@ class AsteroidsGame:
         self.menu_pressed_index = None
 
         if event.key in (pygame.K_UP, pygame.K_w):
-            self.menu_index = self._navigate_two_column_grid(
-                self.menu_index, total_opts, "up"
-            )
+            self.menu_index = (self.menu_index - 1) % total_opts
         elif event.key in (pygame.K_DOWN, pygame.K_s):
-            self.menu_index = self._navigate_two_column_grid(
-                self.menu_index, total_opts, "down"
-            )
-        elif event.key in (pygame.K_LEFT, pygame.K_a):
-            self.menu_index = self._navigate_two_column_grid(
-                self.menu_index, total_opts, "left"
-            )
-        elif event.key in (pygame.K_RIGHT, pygame.K_d):
-            self.menu_index = self._navigate_two_column_grid(
-                self.menu_index, total_opts, "right"
-            )
+            self.menu_index = (self.menu_index + 1) % total_opts
         elif event.key in (pygame.K_c, pygame.K_F1):
-            self.open_controls_screen()
+            self.open_controls_screen("MENU")
         elif event.key == pygame.K_v:
             self.open_audio_settings_screen("MENU")
         elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
             action_key, _ = menu_items[self.menu_index]
             self._execute_main_menu_action(action_key)
+
+    def _handle_play_menu_events(self, event: pygame.event.Event) -> None:
+        items = self.get_play_menu_items()
+        total_opts = len(items)
+        self.play_menu_index = max(0, min(self.play_menu_index, total_opts - 1))
+        self.play_menu_pressed_index = None
+
+        if event.key in (pygame.K_UP, pygame.K_w):
+            self.play_menu_index = (self.play_menu_index - 1) % total_opts
+        elif event.key in (pygame.K_DOWN, pygame.K_s):
+            self.play_menu_index = (self.play_menu_index + 1) % total_opts
+        elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+            action_key, _ = items[self.play_menu_index]
+            self._execute_play_menu_action(action_key)
+        elif event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE, pygame.K_m):
+            self.return_to_lobby()
+
+    def _handle_play_menu_mouse_events(self, event: pygame.event.Event) -> None:
+        items = self.get_play_menu_items()
+        btn_rects = self.ui.get_submenu_button_rects(len(items))
+
+        if event.type == pygame.MOUSEMOTION:
+            for idx, r in enumerate(btn_rects):
+                if r.collidepoint(event.pos):
+                    self.play_menu_index = idx
+                    break
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            for idx, r in enumerate(btn_rects):
+                if r.collidepoint(event.pos):
+                    self.play_menu_index = idx
+                    self.play_menu_pressed_index = idx
+                    break
+        elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            pressed_idx = self.play_menu_pressed_index
+            self.play_menu_pressed_index = None
+            for idx, r in enumerate(btn_rects):
+                if r.collidepoint(event.pos):
+                    if pressed_idx is None or pressed_idx == idx:
+                        self.play_menu_index = idx
+                        action_key, _ = items[idx]
+                        self._execute_play_menu_action(action_key)
+                    break
+
+    def _handle_settings_menu_events(self, event: pygame.event.Event) -> None:
+        items = self.get_settings_menu_items()
+        total_opts = len(items)
+        self.settings_menu_index = max(0, min(self.settings_menu_index, total_opts - 1))
+        self.settings_menu_pressed_index = None
+
+        if event.key in (pygame.K_UP, pygame.K_w):
+            self.settings_menu_index = (self.settings_menu_index - 1) % total_opts
+        elif event.key in (pygame.K_DOWN, pygame.K_s):
+            self.settings_menu_index = (self.settings_menu_index + 1) % total_opts
+        elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+            action_key, _ = items[self.settings_menu_index]
+            self._execute_settings_menu_action(action_key)
+        elif event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE, pygame.K_m):
+            self.return_to_lobby()
+
+    def _handle_settings_menu_mouse_events(self, event: pygame.event.Event) -> None:
+        items = self.get_settings_menu_items()
+        btn_rects = self.ui.get_submenu_button_rects(len(items))
+
+        if event.type == pygame.MOUSEMOTION:
+            for idx, r in enumerate(btn_rects):
+                if r.collidepoint(event.pos):
+                    self.settings_menu_index = idx
+                    break
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            for idx, r in enumerate(btn_rects):
+                if r.collidepoint(event.pos):
+                    self.settings_menu_index = idx
+                    self.settings_menu_pressed_index = idx
+                    break
+        elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            pressed_idx = self.settings_menu_pressed_index
+            self.settings_menu_pressed_index = None
+            for idx, r in enumerate(btn_rects):
+                if r.collidepoint(event.pos):
+                    if pressed_idx is None or pressed_idx == idx:
+                        self.settings_menu_index = idx
+                        action_key, _ = items[idx]
+                        self._execute_settings_menu_action(action_key)
+                    break
 
     def _handle_menu_mouse_events(self, event: pygame.event.Event) -> None:
         menu_items = self.get_main_menu_items()
@@ -1184,25 +1440,31 @@ class AsteroidsGame:
                         self._execute_main_menu_action(action_key)
                     break
 
-    def _confirm_selected_ship_color(self) -> None:
+    def _confirm_selected_ship_color(self) -> bool:
         opt = SHIP_COLOR_OPTIONS[self.ship_color_cursor_index]
-        ok, _ = self.save_manager.set_active_ship_color(opt["key"])
+        ok, res = self.save_manager.set_active_ship_color(opt["key"])
         if ok:
             self.player.set_ship_color(opt["key"])
             self.sfx.play_powerup()
-            self.ui.notify(f"COR EQUIPADA: {opt['name']}!", COLOR_GREEN, 2.4)
-        else:
-            self.ui.notify("Não foi possível salvar a cor da nave.", COLOR_RED, 2.4)
+            self.ui.notify(f"NAVE EQUIPADA: {opt['name']}!", COLOR_GREEN, 2.4)
+            return True
+        self.ui.notify(res, COLOR_RED, 2.8)
+        return False
 
     def _handle_ship_customization_events(self, event: pygame.event.Event) -> None:
         total = len(SHIP_COLOR_OPTIONS)
-        if event.key in (pygame.K_LEFT, pygame.K_a, pygame.K_UP, pygame.K_w):
+        cols = 6
+        if event.key in (pygame.K_LEFT, pygame.K_a):
             self.ship_color_cursor_index = (self.ship_color_cursor_index - 1) % total
-        elif event.key in (pygame.K_RIGHT, pygame.K_d, pygame.K_DOWN, pygame.K_s):
+        elif event.key in (pygame.K_RIGHT, pygame.K_d):
             self.ship_color_cursor_index = (self.ship_color_cursor_index + 1) % total
+        elif event.key in (pygame.K_UP, pygame.K_w):
+            self.ship_color_cursor_index = (self.ship_color_cursor_index - cols) % total
+        elif event.key in (pygame.K_DOWN, pygame.K_s):
+            self.ship_color_cursor_index = (self.ship_color_cursor_index + cols) % total
         elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
-            self._confirm_selected_ship_color()
-            self.close_ship_customization_screen()
+            if self._confirm_selected_ship_color():
+                self.close_ship_customization_screen()
         elif event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE, pygame.K_m):
             self.close_ship_customization_screen()
 
@@ -1266,7 +1528,7 @@ class AsteroidsGame:
                     2.0
                 )
         elif event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE, pygame.K_m):
-            self.return_to_lobby()
+            self.close_collection_screen()
 
     def _handle_collection_mouse_events(self, event: pygame.event.Event) -> None:
         if not self.save_manager.has_active_save():
@@ -1358,7 +1620,7 @@ class AsteroidsGame:
                     break
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             if back_btn.collidepoint(event.pos):
-                self.return_to_lobby()
+                self.close_collection_screen()
                 return
             if tab0_rect.collidepoint(event.pos):
                 self.collection_tab = 0
@@ -1537,9 +1799,9 @@ class AsteroidsGame:
             if self.phase_select_button_index == 0:
                 self.select_phase_and_start_intro()
             else:
-                self.return_to_lobby()
+                self.close_phase_select_screen()
         elif event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE, pygame.K_m):
-            self.return_to_lobby()
+            self.close_phase_select_screen()
 
     def _handle_phase_select_mouse_events(self, event: pygame.event.Event) -> None:
         btn_rects = self.ui.get_phase_select_button_rects()
@@ -1554,25 +1816,55 @@ class AsteroidsGame:
                 self.select_phase_and_start_intro()
             elif btn_rects[1].collidepoint(event.pos):
                 self.phase_select_button_index = 1
-                self.return_to_lobby()
+                self.close_phase_select_screen()
+
+    def _execute_story_intro_button_action(self, index: int) -> None:
+        """
+        Executa a ação dos 4 botões da tela de slides:
+        0 -> Slide Anterior
+        1 -> Próximo Slide / Iniciar Partida
+        2 -> Pular Slide (inicia a partida imediatamente)
+        3 -> Voltar ao Menu
+        """
+        if index == 0:
+            self.story_intro.previous_slide()
+        elif index == 1:
+            if self.story_intro.next_slide_or_finish():
+                self.start_new_game()
+        elif index == 2:
+            if self.story_intro.skip_to_gameplay():
+                self.start_new_game()
+        elif index == 3:
+            self.cancel_story_intro_to_menu()
 
     def _handle_story_intro_events(self, event: pygame.event.Event) -> None:
         if event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_RIGHT, pygame.K_d):
-            if self.story_intro.next_slide_or_finish():
-                self.start_new_game()
+            self._execute_story_intro_button_action(1)
         elif event.key in (pygame.K_BACKSPACE, pygame.K_LEFT, pygame.K_a):
-            self.story_intro.previous_slide()
+            self._execute_story_intro_button_action(0)
         elif event.key == pygame.K_ESCAPE:
-            if self.story_intro.skip_to_gameplay():
-                self.start_new_game()
+            self._execute_story_intro_button_action(2)
+        elif event.key == pygame.K_m:
+            self._execute_story_intro_button_action(3)
 
     def _handle_story_intro_mouse_events(self, event: pygame.event.Event) -> None:
-        if event.type == pygame.MOUSEBUTTONDOWN:
+        btn_rects = self.ui.get_story_intro_button_rects()
+        if event.type == pygame.MOUSEMOTION:
+            for idx, r in enumerate(btn_rects):
+                if r.collidepoint(event.pos):
+                    self.story_intro_button_index = idx
+                    return
+        elif event.type == pygame.MOUSEBUTTONDOWN:
             if event.button == 1:
-                if self.story_intro.next_slide_or_finish():
-                    self.start_new_game()
+                for idx, r in enumerate(btn_rects):
+                    if r.collidepoint(event.pos):
+                        self.story_intro_button_index = idx
+                        self._execute_story_intro_button_action(idx)
+                        return
+                # Clique na área da ilustração/legenda preserva avanço rápido
+                self._execute_story_intro_button_action(1)
             elif event.button == 3:
-                self.story_intro.previous_slide()
+                self._execute_story_intro_button_action(0)
 
     def _handle_controls_events(self, event: pygame.event.Event) -> None:
         if event.key in (
@@ -1647,7 +1939,7 @@ class AsteroidsGame:
                 self.previous_menu_state = "SAVE_SLOTS"
                 self.state = "SHOP"
         elif event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
-            self.return_to_lobby()
+            self.close_save_slots_screen()
 
     def _handle_save_slots_mouse_events(self, event: pygame.event.Event) -> None:
         back_btn = self.ui.get_save_slots_back_button_rect()
@@ -1670,7 +1962,7 @@ class AsteroidsGame:
                     break
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             if back_btn.collidepoint(event.pos):
-                self.return_to_lobby()
+                self.close_save_slots_screen()
                 return
             for i in range(3):
                 card_rect = pygame.Rect(80, 112 + i * 186, SCREEN_WIDTH - 160, 166)
@@ -1726,6 +2018,60 @@ class AsteroidsGame:
             elif back_btn.collidepoint(event.pos):
                 self.state = "SAVE_SLOTS" if self.save_manager.has_any_save() else "MENU"
 
+    def _open_shop_confirm_modal(self, item: Dict[str, Any]) -> bool:
+        """Abre o modal pop-up de confirmação hold-to-buy para o item selecionado."""
+        if item.get("is_unlocked"):
+            label = "Você já possui este item no inventário!" if item.get("type") == "consumable" else "Este item já foi adquirido!"
+            self.ui.notify(label, COLOR_YELLOW)
+            return False
+        if not item.get("requirement_met", True):
+            self.ui.notify("Requisito pendente: adquira o Nível 1 primeiro!", COLOR_ORANGE)
+            return False
+
+        self.shop_confirm_item = dict(item)
+        self.shop_hold_progress = 0.0
+        self.shop_hold_mouse_active = False
+        self.shop_hold_key_active = False
+        self.shop_confirm_button_index = 1
+        self.shop_purchase_in_flight = False
+        return True
+
+    def _close_shop_confirm_modal(self) -> None:
+        """Fecha o modal de confirmação cancelando qualquer progresso sem alterar saldo/inventário."""
+        self.shop_confirm_item = None
+        self.shop_hold_progress = 0.0
+        self.shop_hold_mouse_active = False
+        self.shop_hold_key_active = False
+        self.shop_purchase_in_flight = False
+
+    def _complete_shop_confirm_purchase(self) -> bool:
+        """Executa de forma atômica e com guarda anti-reentrada a compra confirmada no modal."""
+        if self.shop_purchase_in_flight or self.shop_confirm_item is None:
+            return False
+        if not self.save_manager.has_active_save():
+            self._close_shop_confirm_modal()
+            return False
+
+        self.shop_purchase_in_flight = True
+        save_id = int(self.save_manager.active_profile["id"])
+        item_key = str(self.shop_confirm_item["key"])
+        try:
+            ok, msg = self.shop_manager.buy_upgrade(save_id, item_key)
+            self.save_manager.refresh_active_profile()
+            if ok:
+                self._invalidate_ui_caches()
+                self.sfx.play_powerup()
+                self.ui.notify(msg, COLOR_GREEN)
+                unlocked_achs = self.achievement_system.check_shop_achievements(save_id)
+                self._sync_and_notify_special_ships()
+                self.save_manager.refresh_active_profile()
+                self._notify_unlocked_achievements(unlocked_achs)
+            else:
+                self.ui.notify(msg, COLOR_RED)
+            return ok
+        finally:
+            self._close_shop_confirm_modal()
+
     def _buy_selected_shop_item(self, save_id: int, items: List[Dict[str, Any]]) -> None:
         chosen = items[self.shop_cursor_index]
         ok, msg = self.shop_manager.buy_upgrade(save_id, chosen["key"])
@@ -1735,6 +2081,7 @@ class AsteroidsGame:
             self.sfx.play_powerup()
             self.ui.notify(msg, COLOR_GREEN)
             unlocked_achs = self.achievement_system.check_shop_achievements(save_id)
+            self._sync_and_notify_special_ships()
             self.save_manager.refresh_active_profile()
             self._notify_unlocked_achievements(unlocked_achs)
         else:
@@ -1745,15 +2092,32 @@ class AsteroidsGame:
             self.return_to_lobby()
             return
 
+        if self.shop_confirm_item is not None:
+            if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
+                self._close_shop_confirm_modal()
+            elif event.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_a, pygame.K_d, pygame.K_TAB):
+                self.shop_confirm_button_index = 1 - self.shop_confirm_button_index
+                self.shop_hold_key_active = False
+            elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                if self.shop_confirm_button_index == 0:
+                    self._close_shop_confirm_modal()
+                else:
+                    coins = int(self.save_manager.active_profile.get("coins", 0))
+                    if coins < int(self.shop_confirm_item.get("price", 0)):
+                        self.ui.notify("Saldo insuficiente para concluir esta compra!", COLOR_RED)
+                    else:
+                        self.shop_hold_key_active = True
+            return
+
         save_id = int(self.save_manager.active_profile["id"])
-        items = self.shop_manager.get_store_items_for_save(save_id)
+        items = self._get_cached_shop_items(save_id)
 
         if event.key in (pygame.K_UP, pygame.K_w):
             self.shop_cursor_index = (self.shop_cursor_index - 1) % len(items)
         elif event.key in (pygame.K_DOWN, pygame.K_s):
             self.shop_cursor_index = (self.shop_cursor_index + 1) % len(items)
         elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
-            self._buy_selected_shop_item(save_id, items)
+            self._open_shop_confirm_modal(items[self.shop_cursor_index])
         elif event.key == pygame.K_r and self.shop_opened_from_session:
             self.resume_match_from_session_shop()
         elif event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE, pygame.K_m):
@@ -1766,9 +2130,36 @@ class AsteroidsGame:
         if not self.save_manager.has_active_save():
             return
 
+        if self.shop_confirm_item is not None:
+            modal, cancel_btn, buy_btn = self.ui.get_shop_confirm_modal_rects()
+            if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                self.shop_hold_mouse_active = False
+                return
+            if event.type == pygame.MOUSEMOTION:
+                if cancel_btn.collidepoint(event.pos):
+                    self.shop_confirm_button_index = 0
+                elif buy_btn.collidepoint(event.pos):
+                    self.shop_confirm_button_index = 1
+                if self.shop_hold_mouse_active and not buy_btn.collidepoint(event.pos):
+                    self.shop_hold_mouse_active = False
+                return
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if cancel_btn.collidepoint(event.pos) or not modal.collidepoint(event.pos):
+                    self._close_shop_confirm_modal()
+                    return
+                if buy_btn.collidepoint(event.pos):
+                    self.shop_confirm_button_index = 1
+                    coins = int(self.save_manager.active_profile.get("coins", 0))
+                    if coins < int(self.shop_confirm_item.get("price", 0)):
+                        self.ui.notify("Saldo insuficiente para concluir esta compra!", COLOR_RED)
+                    else:
+                        self.shop_hold_mouse_active = True
+                    return
+            return
+
         back_btn = self.ui.get_shop_back_button_rect()
         save_id = int(self.save_manager.active_profile["id"])
-        items = self.shop_manager.get_store_items_for_save(save_id)
+        items = self._get_cached_shop_items(save_id)
         total_items = len(items)
         max_visible = 5
         start_idx = max(0, min(self.shop_cursor_index - 2, max(0, total_items - max_visible)))
@@ -1798,7 +2189,7 @@ class AsteroidsGame:
                 card = pygame.Rect(75, 118 + render_slot * 112, SCREEN_WIDTH - 150, 100)
                 if card.collidepoint(event.pos):
                     self.shop_cursor_index = start_idx + render_slot
-                    self._buy_selected_shop_item(save_id, items)
+                    self._open_shop_confirm_modal(items[self.shop_cursor_index])
                     return
 
     def _handle_active_gameplay_events(self, event: pygame.event.Event) -> None:
@@ -2024,6 +2415,11 @@ class AsteroidsGame:
                 self.save_manager.refresh_active_profile()
                 self._notify_unlocked_fragment(frag_def, is_reward=True)
                 self._notify_unlocked_achievements(unlocked_achs)
+                self._sync_and_notify_special_ships(
+                    extra_session_score=self.scoring.total_score,
+                    extra_session_distance=self.scoring.distance_meters,
+                    boss_defeated_now=True
+                )
 
         self.sfx.play_explosion()
         self._spawn_explosion(
@@ -2043,6 +2439,10 @@ class AsteroidsGame:
             self.save_manager.refresh_active_profile()
             self._notify_unlocked_fragment(frag_def, is_reward=True)
             self._notify_unlocked_achievements(unlocked_achs)
+            self._sync_and_notify_special_ships(
+                extra_session_score=self.scoring.total_score,
+                extra_session_distance=self.scoring.distance_meters
+            )
 
         self.boss = None
         self.state = "PLAYING"
@@ -2068,6 +2468,21 @@ class AsteroidsGame:
 
         if self.state == "STORY_INTRO":
             self.story_intro.update(dt)
+            return
+
+        if self.state == "SHOP" and self.shop_confirm_item is not None:
+            is_holding = (
+                (self.shop_hold_mouse_active or self.shop_hold_key_active)
+                and not self.shop_purchase_in_flight
+            )
+            if is_holding and dt > 0.0:
+                self.shop_hold_progress = min(
+                    1.0, self.shop_hold_progress + (dt / max(0.1, self.shop_hold_duration))
+                )
+                if self.shop_hold_progress >= 1.0:
+                    self._complete_shop_confirm_purchase()
+            elif not is_holding and self.shop_hold_progress > 0.0 and dt > 0.0:
+                self.shop_hold_progress = max(0.0, self.shop_hold_progress - dt * 2.8)
             return
 
         # Enquanto estiver em PAUSED, GAME_OVER ou menus, congela a simulação da partida
@@ -2278,6 +2693,27 @@ class AsteroidsGame:
             if combined_achs:
                 self._notify_unlocked_achievements(combined_achs)
 
+            # Verificação leve em memória para desbloqueio imediato de Japão (5000 pts) e Rússia (1500m)
+            base_total_score = int(self.save_manager.active_profile.get("total_score", 0))
+            if (
+                not self._session_japan_checked
+                and (base_total_score + self.scoring.total_score) >= SHIP_JAPAN_UNLOCK_SCORE
+            ):
+                self._session_japan_checked = True
+                self._sync_and_notify_special_ships(
+                    extra_session_score=self.scoring.total_score,
+                    extra_session_distance=self.scoring.distance_meters
+                )
+            if (
+                not self._session_russia_checked
+                and self.scoring.distance_meters >= SHIP_RUSSIA_UNLOCK_DISTANCE
+            ):
+                self._session_russia_checked = True
+                self._sync_and_notify_special_ships(
+                    extra_session_score=self.scoring.total_score,
+                    extra_session_distance=self.scoring.distance_meters
+                )
+
     def _check_collectibles_only(self) -> None:
         if not self.player.alive_status:
             return
@@ -2336,6 +2772,10 @@ class AsteroidsGame:
                         )[frag_item.fragment_key] = "now"
                         self._notify_unlocked_fragment(frag_def, is_reward=False)
                         self._notify_unlocked_achievements(unlocked_achs)
+                        self._sync_and_notify_special_ships(
+                            extra_session_score=self.scoring.total_score,
+                            extra_session_distance=self.scoring.distance_meters
+                        )
 
         for p_item in list(self.powerups_group):
             if getattr(p_item, "collected", False):
@@ -2656,6 +3096,7 @@ class AsteroidsGame:
         if save_id is not None:
             coin_achs = self.achievement_system.check_coin_balance_achievements(save_id)
             self._notify_unlocked_achievements(coin_achs)
+            self._sync_and_notify_special_ships()
 
         self.save_manager.refresh_active_profile()
         if self.is_new_record:
@@ -2675,6 +3116,28 @@ class AsteroidsGame:
                 self.menu_index,
                 self.MENU_OPTIONS,
                 pressed_index=self.menu_pressed_index
+            )
+
+        elif self.state == "PLAY_MENU":
+            self.ui.draw_submenu_screen(
+                scene_surface,
+                "JOGAR",
+                "★  SELECIONE COMO DESEJA INICIAR SUA MISSÃO  ★",
+                self.save_manager.active_profile,
+                self.get_play_menu_items(),
+                self.play_menu_index,
+                pressed_index=self.play_menu_pressed_index
+            )
+
+        elif self.state == "SETTINGS_MENU":
+            self.ui.draw_submenu_screen(
+                scene_surface,
+                "CONFIGURAÇÕES",
+                "★  AJUSTES, PROGRESSO E PERSONALIZAÇÃO DO PILOTO  ★",
+                self.save_manager.active_profile,
+                self.get_settings_menu_items(),
+                self.settings_menu_index,
+                pressed_index=self.settings_menu_pressed_index
             )
 
         elif self.state == "SHIP_CUSTOMIZATION":
@@ -2721,7 +3184,11 @@ class AsteroidsGame:
             )
 
         elif self.state == "STORY_INTRO":
-            self.ui.draw_story_intro_screen(scene_surface, self.story_intro)
+            self.ui.draw_story_intro_screen(
+                scene_surface,
+                self.story_intro,
+                selected_button_index=self.story_intro_button_index
+            )
 
         elif self.state == "CONTROLS":
             self.ui.draw_controls_screen(scene_surface)
@@ -2751,7 +3218,11 @@ class AsteroidsGame:
                     profile,
                     items,
                     self.shop_cursor_index,
-                    return_to_session=self.shop_opened_from_session
+                    return_to_session=self.shop_opened_from_session,
+                    confirm_item=self.shop_confirm_item,
+                    hold_progress=self.shop_hold_progress,
+                    confirm_button_index=self.shop_confirm_button_index,
+                    is_holding_buy=(self.shop_hold_mouse_active or self.shop_hold_key_active)
                 )
 
         elif self.state in (*self.ACTIVE_SIMULATION_STATES, "PAUSED", "GAME_OVER"):

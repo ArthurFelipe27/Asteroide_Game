@@ -360,17 +360,58 @@ class TestLobbyNavigationAndSessionShopFlow(unittest.TestCase):
     def test_conditional_continue_save_and_new_lobby_sections(self) -> None:
         self.game.save_manager.create_save(1, "Novato")
         self.game.save_manager.refresh_active_profile()
-        keys_initial = [k for k, _ in self.game.get_main_menu_items()]
-        self.assertNotIn("continue_save", keys_initial)
 
-        self.game.open_phase_select_screen()
+        # Menu principal enxuto com exatamente 5 opções
+        main_labels = [label for _, label in self.game.get_main_menu_items()]
+        self.assertEqual(
+            main_labels,
+            ["Jogar", "Loja de Melhoria", "Configurações", "Créditos", "Sair"]
+        )
+
+        # Submenu Jogar com Continuar Jogo, Selecionar Save, Selecionar Missão, Como Jogar e Voltar
+        self.game.open_play_menu()
+        self.assertEqual(self.game.state, "PLAY_MENU")
+        play_labels = [label for _, label in self.game.get_play_menu_items()]
+        self.assertEqual(
+            play_labels,
+            ["Continuar Jogo", "Selecionar Save", "Selecionar Missão", "Como Jogar", "Voltar"]
+        )
+        self.game.render()
+
+        # Save novo sem progresso -> Continuar Jogo abre Seleção de Missão
+        self.game.continue_active_game()
+        self.assertEqual(self.game.state, "PHASE_SELECT")
+
+        # Após iniciar a fase, Continuar Jogo vai direto para PLAYING
         self.game.select_phase_and_start_intro()
-        keys_after = [k for k, _ in self.game.get_main_menu_items()]
-        self.assertIn("continue_save", keys_after)
+        self.game.cancel_story_intro_to_menu()
+        self.assertEqual(self.game.state, "MENU")
+        self.game.open_play_menu()
+        self.game.continue_active_game()
+        self.assertEqual(self.game.state, "PLAYING")
 
-        self.game.open_collection_screen()
+        # Submenu Configurações com Rankings, Fragmentos e Conquistas, Personalizar Nave, Áudio e Voltar
+        self.game.return_to_lobby()
+        self.game.open_settings_menu()
+        self.assertEqual(self.game.state, "SETTINGS_MENU")
+        settings_labels = [label for _, label in self.game.get_settings_menu_items()]
+        self.assertEqual(
+            settings_labels,
+            ["Rankings", "Fragmentos e Conquistas", "Personalizar Nave", "Áudio", "Voltar"]
+        )
+        self.game.render()
+
+        # Navegação interna de Configurações e retorno ao submenu Configurações
+        self.game._execute_settings_menu_action("collection")
         self.assertEqual(self.game.state, "COLLECTION")
         self.game.render()
+        self.game.close_collection_screen()
+        self.assertEqual(self.game.state, "SETTINGS_MENU")
+
+        self.game._execute_settings_menu_action("audio")
+        self.assertEqual(self.game.state, "AUDIO_SETTINGS")
+        self.game.close_audio_settings_screen()
+        self.assertEqual(self.game.state, "SETTINGS_MENU")
 
         self.game.open_credits_screen()
         self.assertEqual(self.game.state, "CREDITS")
@@ -486,41 +527,34 @@ class TestShipCustomizationPauseModalAndCollisionPerformance(unittest.TestCase):
         self.assertEqual(self.game.state, "MENU")
 
     def test_keyboard_grid_and_vertical_navigation_single_keypress(self) -> None:
-        # 1. Menu com 10 opções (save novo sem progresso): 5 linhas x 2 colunas
+        # 1. Menu principal com 5 opções em coluna única
         self.game.save_manager.create_save(1, "KeyNav")
         self.game.return_to_lobby()
-        opts_10 = self.game.get_main_menu_items()
-        self.assertEqual(len(opts_10), 10)
+        opts = self.game.get_main_menu_items()
+        self.assertEqual(len(opts), 5)
         self.assertEqual(self.game.menu_index, 0)
 
-        # Seta para baixo desce imediatamente para a linha 2 na mesma coluna (índice 2)
         down_event = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_DOWN)
+        up_event = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_UP)
+
+        self.game._handle_menu_events(down_event)
+        self.assertEqual(self.game.menu_index, 1)
+
         self.game._handle_menu_events(down_event)
         self.assertEqual(self.game.menu_index, 2)
 
-        # Seta para a direita move para a coluna da direita na mesma linha (índice 3)
-        right_event = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT)
-        self.game._handle_menu_events(right_event)
-        self.assertEqual(self.game.menu_index, 3)
-
-        # Seta para cima sobe para a linha 1 na mesma coluna (índice 1)
-        up_event = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_UP)
         self.game._handle_menu_events(up_event)
         self.assertEqual(self.game.menu_index, 1)
 
-        # Seta para a esquerda volta para a coluna da esquerda (índice 0)
-        left_event = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_LEFT)
-        self.game._handle_menu_events(left_event)
-        self.assertEqual(self.game.menu_index, 0)
+        # Wrap-around ao subir do índice 0 para o último item (Sair, índice 4)
+        self.game.menu_index = 0
+        self.game._handle_menu_events(up_event)
+        self.assertEqual(self.game.menu_index, 4)
 
-        # 2. Menu com 11 opções (com 'Continuar Save' habilitado e 'Sair' centralizado no índice 10)
-        self.game.open_phase_select_screen()
-        self.game.select_phase_and_start_intro()
-        self.game.return_to_lobby()
-        opts_11 = self.game.get_main_menu_items()
-        self.assertEqual(len(opts_11), 11)
-
-        # Estando no índice 9 (penúltima linha, coluna direita), Seta para Baixo alcança o item 10 ('Sair')
-        self.game.menu_index = 9
-        self.game._handle_menu_events(down_event)
-        self.assertEqual(self.game.menu_index, 10)
+        # 2. Submenu Jogar também navega verticalmente com wrap-around
+        self.game.open_play_menu()
+        self.assertEqual(self.game.play_menu_index, 0)
+        self.game._handle_play_menu_events(down_event)
+        self.assertEqual(self.game.play_menu_index, 1)
+        self.game._handle_play_menu_events(up_event)
+        self.assertEqual(self.game.play_menu_index, 0)

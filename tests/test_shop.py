@@ -35,9 +35,11 @@ class TestShopAndExtraLife(unittest.TestCase):
             "extra_life": 600,
             "sonic_power": 1000,
             "cooling_level_1": 500,
-            "cooling_level_2": 1355
+            "cooling_level_2": 1355,
+            "ship_skin_usa": 10000,
+            "ship_skin_china": 10000
         }
-        self.assertEqual(len(SHOP_CATALOG), 7)
+        self.assertEqual(len(SHOP_CATALOG), 9)
         for key, expected_val in expected_prices.items():
             self.assertEqual(SHOP_CATALOG[key]["price"], expected_val)
 

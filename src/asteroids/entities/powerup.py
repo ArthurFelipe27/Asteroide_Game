@@ -65,6 +65,10 @@ class PowerUp(pygame.sprite.Sprite):
             self.base_sprite = AssetManager.get_instance().get_sprite(
                 "item_weapon_upgrade", target_diameter=30, keep_aspect=True
             )
+        elif powerup_type == "shield_upgrade":
+            self.base_sprite = AssetManager.get_instance().get_sprite(
+                "item_shield_boost", target_diameter=32, keep_aspect=True
+            )
         self._symbol_surf: Optional[pygame.Surface] = None
         if pygame.font.get_init():
             font = pygame.font.SysFont("consolas", 13, bold=True)
@@ -114,7 +118,7 @@ class PowerUp(pygame.sprite.Sprite):
                 spr = spr.copy()
                 spr.set_alpha(int(255 * alpha_mult))
             self.image.blit(spr, spr.get_rect(center=center))
-            if self._symbol_surf is not None:
+            if self.powerup_type in ("double_shot", "triple_shot") and self._symbol_surf is not None:
                 sym = self._symbol_surf
                 if alpha_mult < 0.99:
                     sym = sym.copy()

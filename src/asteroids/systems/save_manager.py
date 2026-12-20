@@ -105,9 +105,23 @@ class SaveManager:
 
         return True, f"Save {slot_number} excluído permanentemente."
 
+    def is_ship_unlocked(self, ship_color: str) -> bool:
+        """Verifica se a pintura/nave informada está desbloqueada para o save ativo."""
+        from asteroids.core.settings import FREE_SHIP_COLOR_KEYS
+        if ship_color in FREE_SHIP_COLOR_KEYS:
+            return True
+        if not self.has_active_save():
+            return False
+        unlocked = self.active_profile.get("unlocked_ships", FREE_SHIP_COLOR_KEYS)
+        return ship_color in unlocked
+
     def set_active_ship_color(self, ship_color: str) -> Tuple[bool, str]:
-        """Persiste a cor de nave selecionada no save ativo e atualiza o perfil em memória."""
-        from asteroids.core.settings import DEFAULT_SHIP_COLOR_KEY, VALID_SHIP_COLOR_KEYS
+        """Persiste a cor de nave selecionada no save ativo (validando desbloqueio) e atualiza o perfil."""
+        from asteroids.core.settings import (
+            DEFAULT_SHIP_COLOR_KEY,
+            VALID_SHIP_COLOR_KEYS,
+            SHIP_COLOR_BY_KEY
+        )
         if not self.has_active_save():
             return False, "Nenhum save ativo selecionado."
 
@@ -115,6 +129,16 @@ class SaveManager:
             ship_color if ship_color in VALID_SHIP_COLOR_KEYS else DEFAULT_SHIP_COLOR_KEY
         )
         save_id = int(self.active_profile["id"])
+
+        # Sincroniza eventuais desbloqueios antes de validar
+        self.db.sync_special_ship_unlocks(save_id)
+        self.refresh_active_profile()
+
+        if not self.is_ship_unlocked(safe_color):
+            opt = SHIP_COLOR_BY_KEY.get(safe_color, {})
+            desc = opt.get("unlock_desc", "Requisito ainda não cumprido.")
+            return False, f"Nave bloqueada! {desc}"
+
         if not self.db.update_ship_color(save_id, safe_color):
             return False, "Falha ao salvar a cor da nave no banco de dados."
 

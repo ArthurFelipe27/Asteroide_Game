@@ -116,6 +116,13 @@ class StoryIntroController:
         self.skipped = True
         return True
 
+    def cancel(self) -> None:
+        """Encerra a introdução narrativa com segurança ao voltar para o menu principal."""
+        self.active = False
+        self.finished = False
+        self.skipped = False
+        self.transition_alpha = 0
+
     def update(self, dt: float) -> None:
         """Atualiza o rápido efeito de fade-in entre trocas de slides."""
         if self.transition_alpha > 0 and dt > 0.0:

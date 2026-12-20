@@ -152,6 +152,11 @@ class TestAuditRegressionFixes(unittest.TestCase):
         pu.update(0.1)
         self.assertIsNotNone(pu.image)
 
+        pu_shield = PowerUp("shield_upgrade", pygame.Vector2(320, 320))
+        pu_shield.update(0.1)
+        self.assertIsNotNone(pu_shield.base_sprite)
+        self.assertIsNotNone(pu_shield.image)
+
         json_path = Path(self.temp_dir.name) / "audio.json"
         settings = AudioSettings(config_path=json_path)
         manager = AudioManager(settings)
@@ -164,6 +169,34 @@ class TestAuditRegressionFixes(unittest.TestCase):
         manager.play_powerup()
         manager.play_boss_alert()
         manager.play_extra_life()
+
+    def test_story_intro_buttons_navigation_skip_and_return_to_menu(self) -> None:
+        self.game.open_phase_select_screen("PLAY_MENU")
+        self.assertTrue(self.game.select_phase_and_start_intro())
+        self.assertEqual(self.game.state, "STORY_INTRO")
+        self.game.render()
+
+        rects = self.game.ui.get_story_intro_button_rects()
+        self.assertEqual(len(rects), 4)
+
+        # Botão 1: Próximo Slide (0 -> 1)
+        self.game._execute_story_intro_button_action(1)
+        self.assertEqual(self.game.story_intro.current_index, 1)
+
+        # Botão 0: Slide Anterior (1 -> 0)
+        self.game._execute_story_intro_button_action(0)
+        self.assertEqual(self.game.story_intro.current_index, 0)
+
+        # Botão 3: Voltar ao Menu cancela a intro e retorna ao MENU
+        self.game._execute_story_intro_button_action(3)
+        self.assertEqual(self.game.state, "MENU")
+        self.assertFalse(self.game.story_intro.active)
+
+        # Botão 2: Pular Slide inicia a partida diretamente
+        self.game.open_phase_select_screen("PLAY_MENU")
+        self.game.select_phase_and_start_intro()
+        self.game._execute_story_intro_button_action(2)
+        self.assertEqual(self.game.state, "PLAYING")
 
 
 if __name__ == "__main__":

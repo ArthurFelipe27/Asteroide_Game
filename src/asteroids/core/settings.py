@@ -144,6 +144,16 @@ PRICE_EXTRA_LIFE = 600
 PRICE_SONIC_POWER = 1000
 PRICE_COOLING_LVL1 = 500
 PRICE_COOLING_LVL2 = 1355
+PRICE_SHIP_SKIN_USA = 10000
+PRICE_SHIP_SKIN_CHINA = 10000
+
+SHOP_HOLD_BUY_DURATION = 1.25  # Duração (segundos) para confirmar compra segurando
+
+SHIP_SKIN_USA_SHOP_KEY = "ship_skin_usa"
+SHIP_SKIN_CHINA_SHOP_KEY = "ship_skin_china"
+SHIP_JAPAN_UNLOCK_SCORE = 5000
+SHIP_RUSSIA_UNLOCK_DISTANCE = 1500.0
+SHIP_EU_UNLOCK_FRAGMENTS = 5
 
 # Configurações da Vida Extra
 EXTRA_LIFE_KEY = "extra_life"
@@ -224,6 +234,26 @@ SHOP_CATALOG = {
         "description": "Reduz o aquecimento gerado por cada disparo em 50% (Requer Nível 1).",
         "effect_text": "Aquecimento por disparo cai de 8% para 4%",
         "price": PRICE_COOLING_LVL2
+    },
+    SHIP_SKIN_USA_SHOP_KEY: {
+        "key": SHIP_SKIN_USA_SHOP_KEY,
+        "type": "cosmetic",
+        "requires": None,
+        "ship_color_key": "ship_vanguard_usa.png",
+        "name": "Nave Especial — Estados Unidos",
+        "description": "Desbloqueia a pintura especial dos Estados Unidos no Hangar.",
+        "effect_text": "Skin exclusiva: Estados Unidos (Personalizar Nave)",
+        "price": PRICE_SHIP_SKIN_USA
+    },
+    SHIP_SKIN_CHINA_SHOP_KEY: {
+        "key": SHIP_SKIN_CHINA_SHOP_KEY,
+        "type": "cosmetic",
+        "requires": None,
+        "ship_color_key": "ship_vanguard_china.png",
+        "name": "Nave Especial — China",
+        "description": "Desbloqueia a pintura especial da China no Hangar.",
+        "effect_text": "Skin exclusiva: China (Personalizar Nave)",
+        "price": PRICE_SHIP_SKIN_CHINA
     }
 }
 
@@ -298,7 +328,7 @@ DEBRIS_DANCE_PROXIMITY_MARGIN = 48.0        # Margem de quase-colisão além da 
 DEBRIS_DANCE_EXIT_HYSTERESIS = 28.0         # Margem extra de afastamento para concluir a passagem
 
 # =====================================================================
-# PERSONALIZAÇÃO DE CORES DA NAVE (6 OPÇÕES OFICIAIS)
+# PERSONALIZAÇÃO DE CORES E SKINS ESPECIAIS DA NAVE (12 OPÇÕES OFICIAIS)
 # =====================================================================
 
 DEFAULT_SHIP_COLOR_KEY = "Nave.png"
@@ -308,38 +338,108 @@ SHIP_COLOR_OPTIONS = [
         "key": "Nave.png",
         "name": "Laranja Padrão",
         "filename": "ship_vanguard_orange.png",
-        "preview_rgb": (255, 130, 30)
+        "preview_rgb": (255, 130, 30),
+        "unlock_type": "free",
+        "unlock_desc": "Disponível desde o início."
     },
     {
         "key": "Nave_Vermlho.png",
         "name": "Vermelho",
         "filename": "ship_vanguard_red.png",
-        "preview_rgb": (255, 65, 65)
+        "preview_rgb": (255, 65, 65),
+        "unlock_type": "free",
+        "unlock_desc": "Disponível desde o início."
     },
     {
         "key": "Nave_Azul.png",
         "name": "Azul",
         "filename": "ship_vanguard_blue.png",
-        "preview_rgb": (60, 150, 255)
+        "preview_rgb": (60, 150, 255),
+        "unlock_type": "free",
+        "unlock_desc": "Disponível desde o início."
     },
     {
         "key": "Nave_Verde.png",
         "name": "Verde",
         "filename": "ship_vanguard_green.png",
-        "preview_rgb": (50, 225, 110)
+        "preview_rgb": (50, 225, 110),
+        "unlock_type": "free",
+        "unlock_desc": "Disponível desde o início."
     },
     {
         "key": "Nave_Roxo.png",
         "name": "Roxo",
         "filename": "ship_vanguard_purple.png",
-        "preview_rgb": (185, 80, 255)
+        "preview_rgb": (185, 80, 255),
+        "unlock_type": "free",
+        "unlock_desc": "Disponível desde o início."
     },
     {
         "key": "Nave_Amarelo.png",
         "name": "Amarelo",
         "filename": "ship_vanguard_yellow.png",
-        "preview_rgb": (255, 215, 0)
+        "preview_rgb": (255, 215, 0),
+        "unlock_type": "free",
+        "unlock_desc": "Disponível desde o início."
+    },
+    {
+        "key": "ship_vanguard_japan.png",
+        "name": "Japão",
+        "filename": "ship_vanguard_japan.png",
+        "preview_rgb": (235, 65, 85),
+        "unlock_type": "total_score",
+        "unlock_target": SHIP_JAPAN_UNLOCK_SCORE,
+        "unlock_desc": "Desbloqueia ao somar 5.000 pontos acumulados."
+    },
+    {
+        "key": "ship_vanguard_usa.png",
+        "name": "Estados Unidos",
+        "filename": "ship_vanguard_usa.png",
+        "preview_rgb": (70, 130, 255),
+        "unlock_type": "shop",
+        "shop_key": SHIP_SKIN_USA_SHOP_KEY,
+        "unlock_desc": "Compra na Loja por 10.000 moedas."
+    },
+    {
+        "key": "ship_vanguard_china.png",
+        "name": "China",
+        "filename": "ship_vanguard_china.png",
+        "preview_rgb": (255, 70, 50),
+        "unlock_type": "shop",
+        "shop_key": SHIP_SKIN_CHINA_SHOP_KEY,
+        "unlock_desc": "Compra na Loja por 10.000 moedas."
+    },
+    {
+        "key": "ship_vanguard_brazil.png",
+        "name": "Brasil",
+        "filename": "ship_vanguard_brazil.png",
+        "preview_rgb": (45, 220, 105),
+        "unlock_type": "boss_defeat",
+        "unlock_target": 1,
+        "unlock_desc": "Desbloqueia ao derrotar o Asteroid Boss."
+    },
+    {
+        "key": "ship_vanguard_russia.png",
+        "name": "Rússia",
+        "filename": "ship_vanguard_russia.png",
+        "preview_rgb": (110, 175, 255),
+        "unlock_type": "distance",
+        "unlock_target": SHIP_RUSSIA_UNLOCK_DISTANCE,
+        "unlock_desc": "Desbloqueia ao atingir 1.500m de distância."
+    },
+    {
+        "key": "ship_vanguard_eu.png",
+        "name": "União Europeia",
+        "filename": "ship_vanguard_eu.png",
+        "preview_rgb": (255, 210, 55),
+        "unlock_type": "all_fragments",
+        "unlock_target": SHIP_EU_UNLOCK_FRAGMENTS,
+        "unlock_desc": "Desbloqueia ao coletar todos os 5 fragmentos."
     }
 ]
 
+SHIP_COLOR_BY_KEY = {opt["key"]: opt for opt in SHIP_COLOR_OPTIONS}
+FREE_SHIP_COLOR_KEYS = {
+    opt["key"] for opt in SHIP_COLOR_OPTIONS if opt.get("unlock_type") == "free"
+}
 VALID_SHIP_COLOR_KEYS = {opt["key"] for opt in SHIP_COLOR_OPTIONS}

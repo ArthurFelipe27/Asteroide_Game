@@ -18,7 +18,14 @@ from asteroids.core.settings import (
     EXTRA_LIFE_KEY,
     EXTRA_LIFE_MAX_UNITS,
     DEFAULT_SHIP_COLOR_KEY,
-    VALID_SHIP_COLOR_KEYS
+    VALID_SHIP_COLOR_KEYS,
+    FREE_SHIP_COLOR_KEYS,
+    SHIP_COLOR_OPTIONS,
+    SHIP_JAPAN_UNLOCK_SCORE,
+    SHIP_RUSSIA_UNLOCK_DISTANCE,
+    SHIP_EU_UNLOCK_FRAGMENTS,
+    SHIP_SKIN_USA_SHOP_KEY,
+    SHIP_SKIN_CHINA_SHOP_KEY
 )
 
 
@@ -48,6 +55,8 @@ class DatabaseManager:
             coins INTEGER NOT NULL DEFAULT 0 CHECK (coins >= 0),
             total_ufos_destroyed INTEGER NOT NULL DEFAULT 0 CHECK (total_ufos_destroyed >= 0),
             weapon_asteroids_destroyed INTEGER NOT NULL DEFAULT 0 CHECK (weapon_asteroids_destroyed >= 0),
+            total_score INTEGER NOT NULL DEFAULT 0 CHECK (total_score >= 0),
+            max_distance_reached REAL NOT NULL DEFAULT 0.0 CHECK (max_distance_reached >= 0.0),
             ship_color TEXT NOT NULL DEFAULT 'Nave.png',
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
@@ -126,6 +135,17 @@ class DatabaseManager:
         );
         """
 
+        create_unlocked_ships_sql = """
+        CREATE TABLE IF NOT EXISTS unlocked_ships (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            save_id INTEGER NOT NULL,
+            ship_key TEXT NOT NULL,
+            unlocked_at TEXT NOT NULL,
+            UNIQUE(save_id, ship_key),
+            FOREIGN KEY (save_id) REFERENCES save_slots(id) ON DELETE CASCADE
+        );
+        """
+
         create_scores_sql = """
         CREATE TABLE IF NOT EXISTS scores (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -159,6 +179,7 @@ class DatabaseManager:
             cursor.execute(create_achievements_sql)
             cursor.execute(create_fragments_sql)
             cursor.execute(create_campaign_progress_sql)
+            cursor.execute(create_unlocked_ships_sql)
             cursor.execute(create_scores_sql)
 
             # Migração incremental na tabela 'scores' para bancos antigos
@@ -210,6 +231,34 @@ class DatabaseManager:
             if "ship_color" not in existing_save_cols:
                 cursor.execute(
                     "ALTER TABLE save_slots ADD COLUMN ship_color TEXT NOT NULL DEFAULT 'Nave.png';"
+                )
+
+            if "total_score" not in existing_save_cols:
+                cursor.execute(
+                    "ALTER TABLE save_slots ADD COLUMN total_score INTEGER NOT NULL DEFAULT 0;"
+                )
+                cursor.execute(
+                    """
+                    UPDATE save_slots
+                    SET total_score = COALESCE(
+                        (SELECT SUM(sc.score) FROM scores sc WHERE sc.save_id = save_slots.id),
+                        0
+                    );
+                    """
+                )
+
+            if "max_distance_reached" not in existing_save_cols:
+                cursor.execute(
+                    "ALTER TABLE save_slots ADD COLUMN max_distance_reached REAL NOT NULL DEFAULT 0.0;"
+                )
+                cursor.execute(
+                    """
+                    UPDATE save_slots
+                    SET max_distance_reached = COALESCE(
+                        (SELECT MAX(sc.distance) FROM scores sc WHERE sc.save_id = save_slots.id),
+                        0.0
+                    );
+                    """
                 )
 
             cursor.execute(create_index_sql)
@@ -272,18 +321,22 @@ class DatabaseManager:
             s.coins,
             s.total_ufos_destroyed,
             s.weapon_asteroids_destroyed,
+            s.total_score AS stored_total_score,
+            s.max_distance_reached AS stored_max_distance,
             s.ship_color,
             s.created_at,
             s.updated_at,
             COALESCE((SELECT MAX(sc.score) FROM scores sc WHERE sc.save_id = s.id), 0) AS high_score,
-            COALESCE((SELECT MAX(sc.distance) FROM scores sc WHERE sc.save_id = s.id), 0.0) AS max_distance,
+            COALESCE((SELECT SUM(sc.score) FROM scores sc WHERE sc.save_id = s.id), 0) AS matches_total_score,
+            COALESCE((SELECT MAX(sc.distance) FROM scores sc WHERE sc.save_id = s.id), 0.0) AS matches_max_distance,
             COALESCE((SELECT COUNT(sc.id) FROM scores sc WHERE sc.save_id = s.id), 0) AS total_matches,
             COALESCE((SELECT SUM(sc.asteroids_destroyed) FROM scores sc WHERE sc.save_id = s.id), 0) AS matches_asteroids,
             COALESCE((SELECT SUM(sc.ufos_destroyed) FROM scores sc WHERE sc.save_id = s.id), 0) AS matches_ufos,
+            COALESCE((SELECT SUM(sc.bosses_defeated) FROM scores sc WHERE sc.save_id = s.id), 0) AS matches_bosses,
             COALESCE(
                 (SELECT COUNT(re.id) FROM reward_events re WHERE re.save_id = s.id AND re.event_key = 'boss_defeated'),
                 0
-            ) AS total_bosses,
+            ) AS reward_bosses,
             COALESCE((SELECT COUNT(u.id) FROM upgrades u WHERE u.save_id = s.id), 0) AS upgrades_count,
             COALESCE((SELECT COUNT(f.id) FROM collected_fragments f WHERE f.save_id = s.id), 0) AS fragments_count,
             COALESCE((SELECT COUNT(cp.id) FROM campaign_progress cp WHERE cp.save_id = s.id AND cp.started = 1), 0) AS phases_started,
@@ -308,6 +361,18 @@ class DatabaseManager:
             profile["total_asteroids"] = max(
                 int(profile.get("weapon_asteroids_destroyed", 0)),
                 int(profile.get("matches_asteroids", 0))
+            )
+            profile["total_score"] = max(
+                int(profile.get("stored_total_score", 0)),
+                int(profile.get("matches_total_score", 0))
+            )
+            profile["max_distance"] = max(
+                float(profile.get("stored_max_distance", 0.0)),
+                float(profile.get("matches_max_distance", 0.0))
+            )
+            profile["total_bosses"] = max(
+                int(profile.get("reward_bosses", 0)),
+                int(profile.get("matches_bosses", 0))
             )
 
             raw_color = profile.get("ship_color") or DEFAULT_SHIP_COLOR_KEY
@@ -348,6 +413,27 @@ class DatabaseManager:
             profile["collected_fragments"] = {
                 r["fragment_key"]: r["collected_at"] for r in cursor.fetchall()
             }
+
+            cursor.execute(
+                "SELECT ship_key FROM unlocked_ships WHERE save_id = ? ORDER BY id ASC;",
+                (profile["id"],)
+            )
+            persisted_ships = {r["ship_key"] for r in cursor.fetchall()}
+            unlocked_ships: Set[str] = set(FREE_SHIP_COLOR_KEYS) | persisted_ships
+            upgrades_set = set(profile["upgrades"])
+            if SHIP_SKIN_USA_SHOP_KEY in upgrades_set:
+                unlocked_ships.add("ship_vanguard_usa.png")
+            if SHIP_SKIN_CHINA_SHOP_KEY in upgrades_set:
+                unlocked_ships.add("ship_vanguard_china.png")
+            if profile["total_score"] >= SHIP_JAPAN_UNLOCK_SCORE:
+                unlocked_ships.add("ship_vanguard_japan.png")
+            if profile["total_bosses"] >= 1:
+                unlocked_ships.add("ship_vanguard_brazil.png")
+            if profile["max_distance"] >= SHIP_RUSSIA_UNLOCK_DISTANCE:
+                unlocked_ships.add("ship_vanguard_russia.png")
+            if len(profile["collected_fragments"]) >= SHIP_EU_UNLOCK_FRAGMENTS:
+                unlocked_ships.add("ship_vanguard_eu.png")
+            profile["unlocked_ships"] = unlocked_ships
 
             has_progress = (
                 int(profile["phases_started"]) > 0
@@ -399,6 +485,7 @@ class DatabaseManager:
                 return False
 
             save_id = int(row["id"])
+            cursor.execute("DELETE FROM unlocked_ships WHERE save_id = ?;", (save_id,))
             cursor.execute("DELETE FROM achievements WHERE save_id = ?;", (save_id,))
             cursor.execute("DELETE FROM collected_fragments WHERE save_id = ?;", (save_id,))
             cursor.execute("DELETE FROM campaign_progress WHERE save_id = ?;", (save_id,))
@@ -466,6 +553,91 @@ class DatabaseManager:
         finally:
             if conn:
                 conn.close()
+
+    def unlock_ship_skin(self, save_id: int, ship_key: str) -> bool:
+        """
+        Persiste de forma idempotente o desbloqueio de uma nave especial para o save_id.
+        Retorna True somente se foi desbloqueada pela primeira vez.
+        """
+        if ship_key not in VALID_SHIP_COLOR_KEYS:
+            return False
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE;")
+            cursor.execute(
+                "SELECT 1 FROM unlocked_ships WHERE save_id = ? AND ship_key = ?;",
+                (int(save_id), ship_key)
+            )
+            if cursor.fetchone():
+                conn.rollback()
+                return False
+
+            cursor.execute(
+                "INSERT INTO unlocked_ships (save_id, ship_key, unlocked_at) VALUES (?, ?, ?);",
+                (int(save_id), ship_key, now_str)
+            )
+            cursor.execute(
+                "UPDATE save_slots SET updated_at = ? WHERE id = ?;",
+                (now_str, int(save_id))
+            )
+            conn.commit()
+            return True
+        except sqlite3.Error:
+            if conn:
+                conn.rollback()
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    def get_unlocked_ship_skins(self, save_id: int) -> Set[str]:
+        """Retorna todas as chaves de naves desbloqueadas (gratuitas + especiais) do save_id."""
+        profile = self.get_save_by_id(save_id)
+        if not profile:
+            return set(FREE_SHIP_COLOR_KEYS)
+        return set(profile.get("unlocked_ships", FREE_SHIP_COLOR_KEYS))
+
+    def sync_special_ship_unlocks(
+        self,
+        save_id: int,
+        extra_session_score: int = 0,
+        extra_session_distance: float = 0.0,
+        boss_defeated_now: bool = False
+    ) -> List[str]:
+        """
+        Avalia todos os 6 critérios de desbloqueio das naves especiais e persiste
+        permanentemente em unlocked_ships para que nunca se percam entre partidas.
+        Retorna a lista de chaves recém-desbloqueadas nesta avaliação.
+        """
+        profile = self.get_save_by_id(save_id)
+        if not profile:
+            return []
+
+        newly_unlocked: List[str] = []
+        upgrades_set = set(profile.get("upgrades", []))
+        total_score = int(profile.get("total_score", 0)) + max(0, int(extra_session_score))
+        max_dist = max(float(profile.get("max_distance", 0.0)), float(extra_session_distance))
+        boss_count = int(profile.get("total_bosses", 0)) + (1 if boss_defeated_now else 0)
+        frag_count = len(profile.get("collected_fragments", {}))
+
+        candidates = [
+            ("ship_vanguard_japan.png", total_score >= SHIP_JAPAN_UNLOCK_SCORE),
+            ("ship_vanguard_usa.png", SHIP_SKIN_USA_SHOP_KEY in upgrades_set),
+            ("ship_vanguard_china.png", SHIP_SKIN_CHINA_SHOP_KEY in upgrades_set),
+            ("ship_vanguard_brazil.png", boss_count >= 1),
+            ("ship_vanguard_russia.png", max_dist >= SHIP_RUSSIA_UNLOCK_DISTANCE),
+            ("ship_vanguard_eu.png", frag_count >= SHIP_EU_UNLOCK_FRAGMENTS),
+        ]
+
+        for ship_key, condition_met in candidates:
+            if condition_met and self.unlock_ship_skin(save_id, ship_key):
+                newly_unlocked.append(ship_key)
+
+        return newly_unlocked
 
     # =========================================================================
     # CONQUISTAS, FRAGMENTOS NARRATIVOS, PROGRESSO DE CAMPANHA E CONTADORES
@@ -1150,10 +1322,23 @@ class DatabaseManager:
             cursor = conn.cursor()
             cursor.execute("BEGIN IMMEDIATE;")
 
-            if save_id is not None and pending_coins > 0:
+            if save_id is not None:
                 cursor.execute(
-                    "UPDATE save_slots SET coins = coins + ?, updated_at = ? WHERE id = ?;",
-                    (pending_coins, now_str, int(save_id))
+                    """
+                    UPDATE save_slots
+                    SET coins = coins + ?,
+                        total_score = total_score + ?,
+                        max_distance_reached = MAX(max_distance_reached, ?),
+                        updated_at = ?
+                    WHERE id = ?;
+                    """,
+                    (
+                        pending_coins,
+                        max(0, int(score)),
+                        round(max(0.0, float(distance)), 2),
+                        now_str,
+                        int(save_id)
+                    )
                 )
 
             cursor.execute(
